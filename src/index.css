@@ -9,12 +9,17 @@
   --line: #EBDADD;   /* borders and dividers */
 }
 
-/* Remove default margins and apply the app colours and font */
+/* Include padding and borders in every element's width */
+* {
+  box-sizing: border-box;
+}
+
+/* Page background, text colour and font */
 body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font-family: system-ui, sans-serif;
+  font-family: Inter, system-ui, sans-serif;
 }
 
 /* Main screen container, with extra top padding to clear the phone status bar */
@@ -35,7 +40,72 @@ h1 {
   font-size: 28px;
 }
 
-/* Main button, tall enough to tap easily */
+/* Section titles */
+h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+/* White card that holds the form */
+.card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+/* Label and input stacked */
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Text boxes, tall enough to tap easily */
+input {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 14px;
+  font-family: inherit;
+  font-size: 17px;
+  color: var(--ink);
+  background: #fff;
+}
+
+/* Category chips */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: #fff;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 15px;
+}
+
+/* Selected chip is filled with wine */
+.chip.on {
+  background: var(--wine);
+  border-color: var(--wine);
+  color: #fff;
+}
+
+/* Main button */
 button.primary {
   width: 100%;
   min-height: 52px;
@@ -43,6 +113,23 @@ button.primary {
   border-radius: 14px;
   background: var(--wine);
   color: #fff;
+  font-family: inherit;
   font-size: 16px;
   font-weight: 600;
+}
+
+/* Error text */
+.error {
+  margin: 0;
+  color: #B42318;
+  font-size: 14px;
+}
+
+/* One line in the recent list */
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
 }
