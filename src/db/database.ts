@@ -38,6 +38,7 @@ const SCHEMA = `
 
   CREATE INDEX IF NOT EXISTS idx_expenses_spent_at ON expenses(spent_at);
   CREATE INDEX IF NOT EXISTS idx_income_month ON income(month);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_income_month_unique ON income(month, source);
 `;
 
 // Starter categories that match the demo screens

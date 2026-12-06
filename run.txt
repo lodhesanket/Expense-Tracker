@@ -1,0 +1,4 @@
+.\deploy.ps1
+
+If PowerShell blocks the script, run this once and try again:
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
