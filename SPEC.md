@@ -98,6 +98,44 @@
 - App name "Expense Tracker", wine coloured status bar, and a simple app icon
 - Review all code for missing comments
 
+## Phase 8: Branding, header and motion
+
+### Header (same component on every screen)
+- Create src/components/AppHeader.tsx, used by Home, Add and History
+- Wine (#8C2F4B) header with white text, rounded bottom corners (24px),
+  top padding that respects the phone status bar safe area
+- Left: the small logo mark (inline SVG: blush coin with three rising wine bars),
+  then the screen title and a one line subtitle
+  (Home: the selected period, Add: today's date, History: entry count)
+- Right: one action slot per screen (Home: set income, History: export backup)
+- The header stays fixed at the top while the content scrolls underneath
+- Make the Android status bar wine coloured by setting it in the Android
+  styles and theme XML. Do NOT install @capacitor/status-bar or any new
+  Capacitor plugin.
+
+### Motion
+- Library: install framer-motion at an exact pinned version. It is a web
+  package only, so it does not affect the Android build. Do not add any
+  other packages.
+- Screen change: new screen fades and slides in 16px, 220ms
+- Bottom tabs: the active indicator pill slides between tabs (shared layout animation),
+  tapped tab icon does a small spring bounce
+- Home: Saved amount counts up from 0 to its value, category bars grow from 0 width
+  one after another (60ms stagger), summary card fades up on load. The same
+  animations replay when the period filter changes.
+- Period filter chips: the selected chip background slides to the new chip
+- History: rows fade up with a short stagger on first load only, deleting a row
+  collapses its height and fades out, the Undo snackbar slides up from the bottom
+- Add: tapping Save shows a short check mark animation on the button,
+  then the form clears. Category chips scale slightly when pressed.
+- Loading: use a shimmer skeleton instead of plain text
+- Press feedback: all buttons scale to 0.97 while pressed
+- Performance rules: animate only transform and opacity, keep every animation
+  between 150ms and 400ms, no looping animations
+- Respect prefers-reduced-motion: when it is on, turn every animation off
+  and show final states immediately
+- All existing behaviour, data handling and the rules above must stay unchanged
+
 ## How to work
 - Do ONE phase per request. After each phase:
   1. Run npm run build and fix every error

@@ -11,8 +11,7 @@ const sqlite = new SQLiteConnection(CapacitorSQLite);
 // Name of the database file inside the app's private storage
 const DB_NAME = 'expenses';
 
-// Tables are created only if they do not exist yet,
-// so running this on every app start is safe
+// Additive schema so existing user data survives every app update
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS categories (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -26,7 +25,8 @@ const SCHEMA = `
     note        TEXT NOT NULL,
     category_id INTEGER NOT NULL REFERENCES categories(id),
     spent_at    TEXT NOT NULL,
-    deleted_at  TEXT
+    deleted_at  TEXT,
+    details     TEXT NOT NULL DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS income (
@@ -36,23 +36,76 @@ const SCHEMA = `
     source TEXT NOT NULL DEFAULT 'Salary'
   );
 
+  CREATE TABLE IF NOT EXISTS budgets (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    month       TEXT NOT NULL,
+    category_id INTEGER NOT NULL DEFAULT 0,
+    amount      INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS shopping_items (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                   TEXT NOT NULL,
+    category               TEXT NOT NULL,
+    priority               TEXT NOT NULL DEFAULT 'Medium',
+    expected_purchase_date TEXT,
+    notes                  TEXT NOT NULL DEFAULT '',
+    status                 TEXT NOT NULL DEFAULT 'pending',
+    completed_at           TEXT,
+    expense_id             INTEGER,
+    created_at             TEXT NOT NULL,
+    updated_at             TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS tiffin_logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    date        TEXT NOT NULL,
+    slot        TEXT NOT NULL,
+    tiffin_type TEXT NOT NULL,
+    price_paise INTEGER NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    title      TEXT NOT NULL,
+    content    TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_expenses_spent_at ON expenses(spent_at);
   CREATE INDEX IF NOT EXISTS idx_income_month ON income(month);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_income_month_unique ON income(month, source);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_month_category ON budgets(month, category_id);
+  CREATE INDEX IF NOT EXISTS idx_shopping_status ON shopping_items(status);
+  CREATE INDEX IF NOT EXISTS idx_tiffin_logs_date ON tiffin_logs(date);
+  CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at);
 `;
 
-// Starter categories that match the demo screens
+// Starter categories that match the app's five core spending groups
 const DEFAULT_CATEGORIES = [
   ['Food', '#C2410C'],
-  ['Shopping', '#8C2F4B'],
+  ['Shopping', '#7138C5'],
   ['Travel', '#1D4ED8'],
-  ['Bills', '#6D28D9'],
+  ['Bills', '#54249C'],
   ['Other', '#6B7280'],
 ];
 
 // Holds the in-progress or finished opening of the database.
 // Every caller shares this one promise, so the database is opened only once.
 let dbPromise: Promise<SQLiteDBConnection> | null = null;
+
+// Safely add new columns to existing tables without dropping data
+async function ensureExpensesDetailsColumn(conn: SQLiteDBConnection): Promise<void> {
+  const info = await conn.query('PRAGMA table_info(expenses)');
+  const columns = (info.values ?? []) as { name?: string }[];
+  const hasDetails = columns.some((col) => col.name === 'details');
+  if (!hasDetails) {
+    await conn.execute("ALTER TABLE expenses ADD COLUMN details TEXT NOT NULL DEFAULT ''");
+  }
+}
 
 // The real opening work, run a single time
 async function openDb(): Promise<SQLiteDBConnection> {
@@ -66,8 +119,11 @@ async function openDb(): Promise<SQLiteDBConnection> {
   // Open the database file
   await conn.open();
 
-  // Create the tables
+  // Create tables and indexes if missing
   await conn.execute(SCHEMA);
+
+  // Add optional notes column for databases created in earlier phases
+  await ensureExpensesDetailsColumn(conn);
 
   // Add the starter categories, skipping any that already exist
   for (const [name, color] of DEFAULT_CATEGORIES) {

@@ -1,148 +1,380 @@
 // src/App.tsx
-import { useState } from 'react';
-import { type Expense } from './db/queries';
-import { type RangeMode } from './db/ranges';
+import { MotionConfig, motion } from 'framer-motion';
+import { useEffect, useState } from 'react';
+import {
+  type AuthSession,
+  getActiveSession,
+  logoutSession,
+} from './auth/authService';
+import {
+  HistoryIcon,
+  HomeIcon,
+  PlusCircleIcon,
+  ReportsIcon,
+} from './components/Icons';
+import SideDrawer, { type AppRoute } from './components/SideDrawer';
+import { type Expense, type ShoppingItem } from './db/queries';
 import AddExpense from './screens/AddExpense';
-import History from './screens/History';
+import History, { type HistoryViewMode } from './screens/History';
 import Home from './screens/Home';
+import Login from './screens/Login';
+import Reports, { type ReportsSubTab } from './screens/Reports';
+import ShoppingList from './screens/ShoppingList';
+import TiffinTracker, { type TiffinBillPrefill } from './screens/TiffinTracker';
+import Notes from './screens/Notes';
 
-type Tab = 'home' | 'add' | 'history';
+type ProtectedRoute = AppRoute;
 
-// Return the first day of the current month as the initial anchor
+const TAB_SPRING = { type: 'spring' as const, stiffness: 450, damping: 34 };
+const VALID_ROUTES = new Set<ProtectedRoute>([
+  'home',
+  'add',
+  'history',
+  'reports',
+  'shopping',
+  'tiffin',
+  'notes',
+]);
+
 function currentMonthAnchor(): Date {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), 1);
 }
 
+// Parse protected route from URL hash, defaulting to 'home'
+function parseHashRoute(): ProtectedRoute | 'login' {
+  const clean = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+  if (clean === 'login') return 'login';
+  if (VALID_ROUTES.has(clean as ProtectedRoute)) {
+    return clean as ProtectedRoute;
+  }
+  return 'home';
+}
+
 export default function App() {
-  // Active bottom navigation tab
-  const [tab, setTab] = useState<Tab>('home');
+  // Authentication session hydrated from sessionStorage / localStorage
+  const [session, setSession] = useState<AuthSession | null>(() => getActiveSession());
 
-  // Shared period filter state used by both Home and History
-  const [mode, setMode] = useState<RangeMode>('month');
-  const [anchor, setAnchor] = useState<Date>(currentMonthAnchor);
+  // Protected route state synchronized with URL hash
+  const [route, setRoute] = useState<ProtectedRoute>(() => {
+    const initial = parseHashRoute();
+    return initial === 'login' ? 'home' : initial;
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Expense currently being edited in the Add form, or null when adding a new one
+  // Shared anchors across Home, History, and Reports
+  const [monthAnchor, setMonthAnchor] = useState<Date>(currentMonthAnchor);
+  const [historyViewMode, setHistoryViewMode] = useState<HistoryViewMode>('daily');
+  const [historyDayAnchor, setHistoryDayAnchor] = useState<Date>(() => new Date());
+  const [yearAnchor, setYearAnchor] = useState<number>(() => new Date().getFullYear());
+  const [reportsSubTab, setReportsSubTab] = useState<ReportsSubTab>('monthly');
+
+  // Expense editing, shopping-item, or tiffin-bill prefill state
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [shoppingPrefill, setShoppingPrefill] = useState<ShoppingItem | null>(null);
+  const [tiffinBillPrefill, setTiffinBillPrefill] = useState<TiffinBillPrefill | null>(
+    null
+  );
+  const [openShoppingAdd, setOpenShoppingAdd] = useState(false);
 
-  // Incremented after any write so Home and History reload fresh data
+  // Incremented after any write so all screens and charts stay consistent
   const [dataVersion, setDataVersion] = useState(0);
 
   function bumpDataVersion() {
     setDataVersion((v) => v + 1);
   }
 
-  // Switch tabs and clear pending edit state if navigating away
-  function handleSelectTab(nextTab: Tab) {
-    if (nextTab !== 'add' && editingExpense !== null) {
-      setEditingExpense(null);
+  // Enforce protected routes on mount and whenever hash changes
+  useEffect(() => {
+    function syncFromHash() {
+      const currentSession = getActiveSession();
+      if (!currentSession) {
+        setSession(null);
+        if (window.location.hash !== '#/login') {
+          window.location.hash = '#/login';
+        }
+        return;
+      }
+
+      const target = parseHashRoute();
+      if (target === 'login') {
+        window.location.hash = '#/home';
+        setRoute('home');
+      } else {
+        setRoute(target);
+      }
     }
-    setTab(nextTab);
+
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, [session]);
+
+  function navigateTo(nextRoute: ProtectedRoute) {
+    if (!getActiveSession()) {
+      setSession(null);
+      window.location.hash = '#/login';
+      return;
+    }
+
+    if (nextRoute !== 'add') {
+      if (editingExpense !== null) setEditingExpense(null);
+      if (shoppingPrefill !== null) setShoppingPrefill(null);
+      if (tiffinBillPrefill !== null) setTiffinBillPrefill(null);
+    }
+
+    setRoute(nextRoute);
+    const targetHash = `#/${nextRoute}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
   }
 
-  // Open the Add screen pre-filled for editing an existing expense
+  function handleAuthenticated(nextSession: AuthSession) {
+    setSession(nextSession);
+    setRoute('home');
+    window.location.hash = '#/home';
+  }
+
+  function handleLogout() {
+    logoutSession();
+    setSession(null);
+    setEditingExpense(null);
+    setShoppingPrefill(null);
+    setTiffinBillPrefill(null);
+    setOpenShoppingAdd(false);
+    window.location.hash = '#/login';
+  }
+
   function handleEditExpense(expense: Expense) {
+    setShoppingPrefill(null);
+    setTiffinBillPrefill(null);
     setEditingExpense(expense);
-    setTab('add');
+    navigateTo('add');
   }
 
-  // Refresh data after saving; return to History when finishing an edit
+  function handleAddToExpensesFromShopping(item: ShoppingItem) {
+    setEditingExpense(null);
+    setTiffinBillPrefill(null);
+    setShoppingPrefill(item);
+    navigateTo('add');
+  }
+
+  function handleAddTiffinBillToExpenses(prefill: TiffinBillPrefill) {
+    setEditingExpense(null);
+    setShoppingPrefill(null);
+    setTiffinBillPrefill(prefill);
+    navigateTo('add');
+  }
+
   function handleSaved() {
     bumpDataVersion();
     if (editingExpense !== null) {
       setEditingExpense(null);
-      setTab('history');
+      navigateTo('history');
+    } else if (shoppingPrefill !== null) {
+      setShoppingPrefill(null);
+      navigateTo('shopping');
+    } else if (tiffinBillPrefill !== null) {
+      setTiffinBillPrefill(null);
+      navigateTo('tiffin');
+    } else {
+      navigateTo('home');
     }
   }
 
-  // Abort editing and return to History without saving
-  function handleCancelEdit() {
-    setEditingExpense(null);
-    setTab('history');
+  function handleCancelAddFlow() {
+    if (editingExpense !== null) {
+      setEditingExpense(null);
+      navigateTo('history');
+    } else if (shoppingPrefill !== null) {
+      setShoppingPrefill(null);
+      navigateTo('shopping');
+    } else if (tiffinBillPrefill !== null) {
+      setTiffinBillPrefill(null);
+      navigateTo('tiffin');
+    }
   }
 
-  // Update the shared period filter from Home
-  function handlePeriodChange(nextMode: RangeMode, nextAnchor: Date) {
-    setMode(nextMode);
-    setAnchor(nextAnchor);
+  function handleViewAllToday() {
+    setHistoryViewMode('daily');
+    setHistoryDayAnchor(new Date());
+    navigateTo('history');
   }
+
+  function handleOpenBudgets() {
+    setReportsSubTab('budgets');
+    navigateTo('reports');
+  }
+
+  function handleOpenShoppingList(openAdd = false) {
+    setOpenShoppingAdd(openAdd);
+    navigateTo('shopping');
+  }
+
+  // Unauthenticated gate: render only Login screen and block all protected routes
+  if (!session) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <Login onAuthenticated={handleAuthenticated} />
+      </MotionConfig>
+    );
+  }
+
+  const activeBottomTab =
+    route === 'shopping' || route === 'tiffin' || route === 'notes' ? 'home' : route;
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <main className="app">
-        {tab === 'home' && (
+        {route === 'home' && (
           <Home
-            mode={mode}
-            anchor={anchor}
+            username={session.username}
+            monthAnchor={monthAnchor}
             dataVersion={dataVersion}
-            onPeriodChange={handlePeriodChange}
+            onMonthChange={setMonthAnchor}
             onDataChanged={bumpDataVersion}
+            onAddExpense={() => navigateTo('add')}
+            onEditExpense={handleEditExpense}
+            onViewAllToday={handleViewAllToday}
+            onOpenBudgets={handleOpenBudgets}
+            onOpenShoppingList={() => handleOpenShoppingList(false)}
+            onQuickAddShoppingItem={() => handleOpenShoppingList(true)}
+            onOpenTiffinTracker={() => navigateTo('tiffin')}
+            onLogout={handleLogout}
+            onOpenNavigation={() => setSidebarOpen(true)}
           />
         )}
 
-        {tab === 'add' && (
+        {route === 'add' && (
           <AddExpense
-            key={editingExpense ? editingExpense.id : 'new'}
+            key={
+              editingExpense
+                ? `edit-${editingExpense.id}`
+                : shoppingPrefill
+                  ? `shop-${shoppingPrefill.id}`
+                  : tiffinBillPrefill
+                    ? `tiffin-${tiffinBillPrefill.note}`
+                    : 'new'
+            }
             editingExpense={editingExpense}
+            shoppingPrefill={shoppingPrefill}
+            tiffinBillPrefill={tiffinBillPrefill}
             onSaved={handleSaved}
-            onCancelEdit={handleCancelEdit}
+            onCancelEdit={handleCancelAddFlow}
+            onOpenNavigation={() => setSidebarOpen(true)}
           />
         )}
 
-        {tab === 'history' && (
+        {route === 'history' && (
           <History
-            mode={mode}
-            anchor={anchor}
+            viewMode={historyViewMode}
+            dayAnchor={historyDayAnchor}
+            monthAnchor={monthAnchor}
+            yearAnchor={yearAnchor}
             dataVersion={dataVersion}
+            onViewModeChange={setHistoryViewMode}
+            onDayChange={setHistoryDayAnchor}
+            onMonthChange={setMonthAnchor}
+            onYearChange={setYearAnchor}
             onEditExpense={handleEditExpense}
             onDataChanged={bumpDataVersion}
+            onOpenNavigation={() => setSidebarOpen(true)}
           />
+        )}
+
+        {route === 'reports' && (
+          <Reports
+            subTab={reportsSubTab}
+            monthAnchor={monthAnchor}
+            yearAnchor={yearAnchor}
+            dataVersion={dataVersion}
+            onSubTabChange={setReportsSubTab}
+            onMonthChange={setMonthAnchor}
+            onYearChange={setYearAnchor}
+            onDataChanged={bumpDataVersion}
+            onOpenNavigation={() => setSidebarOpen(true)}
+          />
+        )}
+
+        {route === 'shopping' && (
+          <ShoppingList
+            dataVersion={dataVersion}
+            openAddOnMount={openShoppingAdd}
+            onConsumeOpenAdd={() => setOpenShoppingAdd(false)}
+            onBackHome={() => navigateTo('home')}
+            onDataChanged={bumpDataVersion}
+            onAddToExpenses={handleAddToExpensesFromShopping}
+            onOpenNavigation={() => setSidebarOpen(true)}
+          />
+        )}
+
+        {route === 'tiffin' && (
+          <TiffinTracker
+            monthAnchor={monthAnchor}
+            dataVersion={dataVersion}
+            onMonthChange={setMonthAnchor}
+            onBackHome={() => navigateTo('home')}
+            onDataChanged={bumpDataVersion}
+            onAddBillToExpenses={handleAddTiffinBillToExpenses}
+            onOpenNavigation={() => setSidebarOpen(true)}
+          />
+        )}
+
+        {route === 'notes' && (
+          <Notes onOpenNavigation={() => setSidebarOpen(true)} />
         )}
       </main>
 
-      {/* Fixed bottom navigation bar with three tabs */}
+      <SideDrawer
+        open={sidebarOpen}
+        activeRoute={route}
+        username={session.username}
+        onClose={() => setSidebarOpen(false)}
+        onNavigate={(target) => {
+          setSidebarOpen(false);
+          navigateTo(target);
+        }}
+        onLogout={() => {
+          setSidebarOpen(false);
+          handleLogout();
+        }}
+      />
+
+      {/* Fixed 4-item Bottom Navigation */}
       <nav className="bottom-nav" aria-label="Main navigation">
-        <button
-          type="button"
-          className={tab === 'home' ? 'nav-btn on' : 'nav-btn'}
-          aria-current={tab === 'home' ? 'page' : undefined}
-          onClick={() => handleSelectTab('home')}
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 10.5L12 3l9 7.5" />
-            <path d="M5 9.5V21h14V9.5" />
-          </svg>
-          <span>Home</span>
-        </button>
-
-        <button
-          type="button"
-          className={tab === 'add' ? 'nav-btn on' : 'nav-btn'}
-          aria-current={tab === 'add' ? 'page' : undefined}
-          onClick={() => handleSelectTab('add')}
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 8v8" />
-            <path d="M8 12h8" />
-          </svg>
-          <span>Add</span>
-        </button>
-
-        <button
-          type="button"
-          className={tab === 'history' ? 'nav-btn on' : 'nav-btn'}
-          aria-current={tab === 'history' ? 'page' : undefined}
-          onClick={() => handleSelectTab('history')}
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4 6h16" />
-            <path d="M4 12h16" />
-            <path d="M4 18h10" />
-          </svg>
-          <span>History</span>
-        </button>
+        {(
+          [
+            { id: 'home', label: 'Home', Icon: HomeIcon },
+            { id: 'add', label: 'Add', Icon: PlusCircleIcon },
+            { id: 'history', label: 'History', Icon: HistoryIcon },
+            { id: 'reports', label: 'Reports', Icon: ReportsIcon },
+          ] as const
+        ).map(({ id, label, Icon }) => {
+          const active = activeBottomTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              className={active ? 'nav-btn on' : 'nav-btn'}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => navigateTo(id)}
+            >
+              {active && (
+                <motion.span
+                  className="nav-pill"
+                  layoutId="nav-active-pill"
+                  transition={TAB_SPRING}
+                />
+              )}
+              <span className="nav-icon">
+                <Icon size={20} />
+              </span>
+              <span className="nav-label">{label}</span>
+            </button>
+          );
+        })}
       </nav>
-    </>
+    </MotionConfig>
   );
 }
