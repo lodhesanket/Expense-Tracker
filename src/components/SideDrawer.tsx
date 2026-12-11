@@ -7,6 +7,7 @@ import {
   NotesIcon,
   PlusCircleIcon,
   ReportsIcon,
+  SettingsIcon,
   ShoppingBagIcon,
   UtensilsIcon,
   WalletIcon,
@@ -28,6 +29,7 @@ interface SideDrawerProps {
   username: string;
   onClose: () => void;
   onNavigate: (route: AppRoute) => void;
+  onOpenSettings: () => void;
   onLogout: () => void;
 }
 
@@ -76,6 +78,7 @@ export default function SideDrawer({
   username,
   onClose,
   onNavigate,
+  onOpenSettings,
   onLogout,
 }: SideDrawerProps) {
   const prefersReduced = useReducedMotion();
@@ -149,6 +152,15 @@ export default function SideDrawer({
                   </button>
                 );
               })}
+              <div className="side-drawer-divider" />
+              <button
+                type="button"
+                className="side-drawer-link"
+                onClick={onOpenSettings}
+              >
+                <SettingsIcon size={19} />
+                <span>Settings</span>
+              </button>
             </nav>
 
             <div className="side-drawer-footer">

@@ -224,6 +224,12 @@ h3 {
   color: var(--purple-dark);
 }
 
+.side-drawer-divider {
+  height: 1px;
+  margin: 8px 4px;
+  background: var(--line);
+}
+
 .side-drawer-footer {
   margin-top: auto;
   padding-top: 14px;
@@ -1838,15 +1844,41 @@ button.danger {
 }
 
 /* Shopping List screen */
-.shopping-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+.shopping-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(130px, 180px));
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow: var(--shadow);
 }
 
-.sort-select,
+.shopping-search {
+  min-width: 0;
+  min-height: 46px;
+  margin-bottom: 0;
+}
+
+.shopping-filter-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.shopping-filter-field > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.shopping-select,
 .field-select {
+  width: 100%;
   min-height: 46px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -1856,6 +1888,45 @@ button.danger {
   font-weight: 500;
   color: var(--ink);
   background: #fff;
+}
+
+.shopping-add-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.shopping-empty {
+  align-items: center;
+  padding: 32px 20px;
+  text-align: center;
+}
+
+.shopping-empty-icon {
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 15px;
+  background: var(--purple-light);
+  color: var(--purple-dark);
+}
+
+.shopping-empty .muted {
+  max-width: 34ch;
+  line-height: 1.5;
+}
+
+.shopping-empty .primary,
+.shopping-empty .secondary {
+  width: auto;
+  min-width: 160px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
 }
 
 .shopping-list {
@@ -1919,6 +1990,27 @@ button.danger {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.shopping-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.shopping-category-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--purple-light);
+  color: var(--purple-dark);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .shopping-name {
@@ -2003,6 +2095,18 @@ button.danger {
   color: var(--success);
   font-size: 12px;
   font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .shopping-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .shopping-search {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Daily Tiffin Tracker */

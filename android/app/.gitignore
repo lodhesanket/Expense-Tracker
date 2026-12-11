@@ -1,2 +1,12 @@
 /build/*
 !/build/.npmkeep
+
+# Keep only the debug APK in the generated build output
+!/build/
+!/build/outputs/
+/build/outputs/*
+!/build/outputs/apk/
+/build/outputs/apk/*
+!/build/outputs/apk/debug/
+/build/outputs/apk/debug/*
+!/build/outputs/apk/debug/app-debug.apk

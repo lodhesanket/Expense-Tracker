@@ -1,8 +1,8 @@
 // src/components/SettingsSheet.tsx
-import { type ChangeEvent, useRef, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useRef, useState } from 'react';
 import { updatePassword } from '../auth/authService';
 import {
-  exportBackupAndShare,
+  exportBackupAndEmail,
   parseAndValidateBackup,
   readBackupFile,
 } from '../db/backup';
@@ -11,17 +11,13 @@ import {
   type ImportMode,
   importBackupData,
 } from '../db/queries';
-import { LogOutIcon, ShoppingBagIcon, UtensilsIcon, XIcon } from './Icons';
+import { XIcon } from './Icons';
 
 interface SettingsSheetProps {
   open: boolean;
   username?: string;
   onClose: () => void;
   onDataChanged: () => void;
-  onOpenBudgets: () => void;
-  onOpenShoppingList: () => void;
-  onOpenTiffin?: () => void;
-  onLogout: () => void;
 }
 
 interface PendingImport {
@@ -39,22 +35,20 @@ function formatBackupDate(iso: string): string {
   });
 }
 
-// Settings sheet holding shortcuts, monthly backup export/import, password change, and logout
+// Settings sheet for backup, import, and password management
 export default function SettingsSheet({
   open,
   username,
   onClose,
   onDataChanged,
-  onOpenBudgets,
-  onOpenShoppingList,
-  onOpenTiffin,
-  onLogout,
 }: SettingsSheetProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
+  const [showEmailForm, setShowEmailForm] = useState(false);
+  const [recipientEmail, setRecipientEmail] = useState('');
 
   // Change password section state
   const [showPasswordForm, setShowPasswordForm] = useState(false);
@@ -63,23 +57,35 @@ export default function SettingsSheet({
 
   if (!open) return null;
 
-  async function handleExport() {
+  async function handleEmailExport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const recipient = recipientEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+
     setBusy(true);
     setMessage('');
     setError('');
 
     try {
-      const res = await exportBackupAndShare();
-      setMessage(
-        `Exported ${res.expenseCount} expenses and ${res.incomeCount} income entries (${res.fileName}).`
-      );
+      const result = await exportBackupAndEmail(recipient);
+      setShowEmailForm(false);
+      if (result.status === 'sent') {
+        setMessage(`Backup email sent to ${recipient}.`);
+      } else if (result.status === 'saved') {
+        setMessage(`Backup email draft saved for ${recipient}.`);
+      } else if (result.status === 'canceled') {
+        setError(`Email was canceled. The backup file ${result.fileName} remains in the app cache.`);
+      } else {
+        setMessage(
+          `Email composer closed for ${recipient}. Check your mail app to confirm whether it was sent.`
+        );
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (msg.toLowerCase().includes('cancel')) {
-        setError('Backup file was saved to cache, but sharing was canceled.');
-      } else {
-        setError('Could not export backup: ' + msg);
-      }
+      setError('Could not prepare backup email: ' + msg);
     } finally {
       setBusy(false);
     }
@@ -158,12 +164,12 @@ export default function SettingsSheet({
       onClick={() => !busy && onClose()}
       role="dialog"
       aria-modal="true"
-      aria-label="Settings and backup"
+      aria-label="Settings"
     >
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-top">
           <div>
-            <h2>Settings &amp; More</h2>
+            <h2>Settings</h2>
             <p className="muted">
               {username ? `Signed in as ${username}` : 'Export on the 1st of each month.'}
             </p>
@@ -183,8 +189,8 @@ export default function SettingsSheet({
           <div className="confirm-box">
             <p className="confirm-title">Import {pendingImport.fileName}?</p>
             <p className="muted">
-              Contains {pendingImport.payload.expenses.length} expenses and{' '}
-              {pendingImport.payload.income.length} income entries and{' '}
+              Contains {pendingImport.payload.expenses.length} expenses,{' '}
+              {pendingImport.payload.income.length} income entries, and{' '}
               {pendingImport.payload.notes?.length ?? 0} notes (exported{' '}
               {formatBackupDate(pendingImport.payload.exportedAt)}).
             </p>
@@ -215,6 +221,41 @@ export default function SettingsSheet({
               </button>
             </div>
           </div>
+        ) : showEmailForm ? (
+          <form className="confirm-box" onSubmit={handleEmailExport}>
+            <p className="confirm-title">Email backup</p>
+            <p className="muted">
+              We&apos;ll attach a restorable JSON backup. Your mail app will open so you can review and send it.
+            </p>
+            <label className="field">
+              Email address
+              <input
+                autoFocus
+                type="email"
+                autoComplete="email"
+                required
+                value={recipientEmail}
+                placeholder="name@example.com"
+                onChange={(event) => setRecipientEmail(event.target.value)}
+              />
+            </label>
+            <div className="sheet-actions">
+              <button type="submit" className="primary" disabled={busy}>
+                {busy ? 'Preparing email...' : 'Open email draft'}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setShowEmailForm(false);
+                  setError('');
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
         ) : showPasswordForm ? (
           <div className="confirm-box">
             <p className="confirm-title">Change Password</p>
@@ -262,47 +303,16 @@ export default function SettingsSheet({
           <div className="sheet-actions">
             <button
               type="button"
-              className="secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-              onClick={() => {
-                onClose();
-                onOpenShoppingList();
-              }}
-            >
-              <ShoppingBagIcon size={16} />
-              <span>My Shopping List</span>
-            </button>
-            {onOpenTiffin && (
-              <button
-                type="button"
-                className="secondary"
-                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                onClick={() => {
-                  onClose();
-                  onOpenTiffin();
-                }}
-              >
-                <UtensilsIcon size={16} />
-                <span>Daily Tiffin Tracker</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                onClose();
-                onOpenBudgets();
-              }}
-            >
-              Manage Monthly Budgets
-            </button>
-            <button
-              type="button"
               className="primary"
-              onClick={handleExport}
+              onClick={() => {
+                setRecipientEmail('');
+                setShowEmailForm(true);
+                setError('');
+                setMessage('');
+              }}
               disabled={busy}
             >
-              Export Backup JSON
+              Email Backup JSON
             </button>
             <button
               type="button"
@@ -329,18 +339,6 @@ export default function SettingsSheet({
               }}
             >
               Change Password
-            </button>
-            <button
-              type="button"
-              className="danger"
-              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-              onClick={() => {
-                onClose();
-                onLogout();
-              }}
-            >
-              <LogOutIcon size={16} />
-              <span>Logout</span>
             </button>
           </div>
         )}

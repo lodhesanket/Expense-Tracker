@@ -48,8 +48,6 @@ type SortMode = 'recent' | 'priority';
 
 interface ShoppingListProps {
   dataVersion: number;
-  openAddOnMount?: boolean;
-  onConsumeOpenAdd?: () => void;
   onBackHome: () => void;
   onDataChanged: () => void;
   onAddToExpenses: (item: ShoppingItem) => void;
@@ -64,8 +62,6 @@ function formatDisplayDate(dateStr: string): string {
 
 export default function ShoppingList({
   dataVersion,
-  openAddOnMount = false,
-  onConsumeOpenAdd,
   onBackHome,
   onDataChanged,
   onAddToExpenses,
@@ -85,7 +81,7 @@ export default function ShoppingList({
   const [sortMode, setSortMode] = useState<SortMode>('recent');
 
   // Add / Edit modal state
-  const [showForm, setShowForm] = useState(openAddOnMount);
+  const [showForm, setShowForm] = useState(false);
   const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null);
   const [itemName, setItemName] = useState('');
   const [itemCategory, setItemCategory] = useState<ShoppingCategory>('Shopping');
@@ -98,12 +94,6 @@ export default function ShoppingList({
   // Delete confirmation modal state
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<ShoppingItem | null>(null);
   const [deleting, setDeleting] = useState(false);
-
-  useEffect(() => {
-    if (openAddOnMount && onConsumeOpenAdd) {
-      onConsumeOpenAdd();
-    }
-  }, [openAddOnMount, onConsumeOpenAdd]);
 
   // Load shopping checklist items from SQLite
   useEffect(() => {
@@ -124,14 +114,6 @@ export default function ShoppingList({
       cancelled = true;
     };
   }, [dataVersion]);
-
-  // Dynamic summary counts across all items
-  const counts = useMemo(() => {
-    const total = items.length;
-    const pending = items.filter((i) => i.status === 'pending').length;
-    const purchased = total - pending;
-    return { total, pending, purchased };
-  }, [items]);
 
   // Apply search, status, category filter, and sorting
   const filteredItems = useMemo(() => {
@@ -267,8 +249,13 @@ export default function ShoppingList({
     }
   }
 
-  const showPendingSection = statusFilter === 'all' || statusFilter === 'pending';
-  const showPurchasedSection = statusFilter === 'all' || statusFilter === 'purchased';
+  const showPendingSection =
+    pendingItems.length > 0 && (statusFilter === 'all' || statusFilter === 'pending');
+  const showPurchasedSection =
+    purchasedItems.length > 0 &&
+    (statusFilter === 'all' || statusFilter === 'purchased');
+  const hasActiveFilters =
+    statusFilter !== 'all' || categoryFilter !== null || searchQuery.trim() !== '';
 
   return (
     <motion.div
@@ -289,40 +276,20 @@ export default function ShoppingList({
             <ChevronLeftIcon size={18} />
           </button>
           <div>
-            <h1 className="screen-title">My Shopping List</h1>
-            <p className="screen-subtitle">Checklist of things to buy</p>
+            <h1 className="screen-title">Shopping List</h1>
+            <p className="screen-subtitle">Keep track of what you need</p>
           </div>
         </div>
 
-        <button type="button" className="pill-action" onClick={openAddModal}>
-          + Add Item
+        <button
+          type="button"
+          className="pill-action shopping-add-button"
+          onClick={openAddModal}
+        >
+          <PlusCircleIcon size={17} />
+          <span>Add item</span>
         </button>
       </header>
-
-      {/* Summary Metrics Card */}
-      <section className="card" style={{ marginBottom: 14 }}>
-        <div className="metrics-grid cols-3">
-          <div className="metric-box">
-            <span className="metric-label">Total Items</span>
-            <strong className="metric-value">{counts.total}</strong>
-          </div>
-          <div className="metric-box">
-            <span className="metric-label">Pending</span>
-            <strong className="metric-value" style={{ color: 'var(--purple)' }}>
-              {counts.pending}
-            </strong>
-          </div>
-          <div className="metric-box">
-            <span className="metric-label">Purchased</span>
-            <strong className="metric-value text-success">{counts.purchased}</strong>
-          </div>
-        </div>
-
-        <button type="button" className="primary" onClick={openAddModal}>
-          <PlusCircleIcon size={18} />
-          <span>Add Item</span>
-        </button>
-      </section>
 
       {feedback && (
         <p className="success" style={{ marginBottom: 10 }}>
@@ -349,18 +316,18 @@ export default function ShoppingList({
             {statusFilter === status && (
               <motion.span className="seg-pill" layoutId="shopping-status-pill" />
             )}
-            {status === 'all' ? 'All' : status === 'pending' ? 'Pending' : 'Purchased'}
+            {status === 'all' ? 'All items' : status === 'pending' ? 'To buy' : 'Purchased'}
           </button>
         ))}
       </div>
 
-      {/* Search + Sort Row */}
-      <div className="shopping-controls">
-        <div className="search-box" style={{ flex: 1, marginBottom: 0 }}>
+      <section className="shopping-toolbar" aria-label="Filter shopping list">
+        <div className="search-box shopping-search">
           <SearchIcon size={16} />
           <input
             type="text"
-            placeholder="Search shopping items..."
+            aria-label="Search shopping items"
+            placeholder="Search your list"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -376,44 +343,40 @@ export default function ShoppingList({
           )}
         </div>
 
-        <select
-          className="sort-select"
-          aria-label="Sort shopping items"
-          value={sortMode}
-          onChange={(e) => setSortMode(e.target.value as SortMode)}
-        >
-          <option value="recent">Recently Added</option>
-          <option value="priority">Priority</option>
-        </select>
-      </div>
-
-      {/* Category Filter Chips */}
-      <div
-        className="chips"
-        style={{ marginBottom: 14 }}
-        role="group"
-        aria-label="Filter shopping items by category"
-      >
-        <button
-          type="button"
-          className={categoryFilter === null ? 'chip on' : 'chip'}
-          onClick={() => setCategoryFilter(null)}
-        >
-          All
-        </button>
-        {SHOPPING_CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            className={categoryFilter === cat ? 'chip on' : 'chip'}
-            onClick={() =>
-              setCategoryFilter((prev) => (prev === cat ? null : cat))
+        <label className="shopping-filter-field">
+          <span>Category</span>
+          <select
+            className="shopping-select"
+            aria-label="Filter by category"
+            value={categoryFilter ?? ''}
+            onChange={(e) =>
+              setCategoryFilter(
+                e.target.value ? (e.target.value as ShoppingCategory) : null
+              )
             }
           >
-            {cat}
-          </button>
-        ))}
-      </div>
+            <option value="">All categories</option>
+            {SHOPPING_CATEGORIES.map((category) => (
+              <option key={category} value={category}>
+                {category}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="shopping-filter-field">
+          <span>Sort by</span>
+          <select
+            className="shopping-select"
+            aria-label="Sort shopping items"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SortMode)}
+          >
+            <option value="recent">Recently added</option>
+            <option value="priority">Priority</option>
+          </select>
+        </label>
+      </section>
 
       {loading ? (
         <section className="card">
@@ -423,140 +386,85 @@ export default function ShoppingList({
         </section>
       ) : (
         <div className="form-stack">
-          {/* PENDING ITEMS SECTION */}
-          {showPendingSection && (
-            <section className="card">
-              <div className="card-head">
-                <h2 className="card-title">Pending Items ({pendingItems.length})</h2>
+          {error && items.length === 0 ? null : filteredItems.length === 0 ? (
+            <section className="card shopping-empty">
+              <div className="shopping-empty-icon">
+                <ShoppingBagIcon size={23} />
               </div>
-
-              {pendingItems.length === 0 ? (
-                <div className="empty-state">
-                  <ShoppingBagIcon size={24} />
-                  <p className="muted">No pending items match your filters.</p>
-                </div>
-              ) : (
-                <div className="shopping-list">
-                  {pendingItems.map((item) => (
-                    <div className="shopping-row" key={item.id}>
-                      <button
-                        type="button"
-                        className="check-btn"
-                        aria-label={`Mark ${item.name} as purchased`}
-                        onClick={() => handleToggleCheck(item)}
-                      >
-                        <span className="checkbox-box" />
-                      </button>
-
-                      <div className="shopping-body">
-                        <div className="shopping-title-line">
-                          <span className="shopping-name">{item.name}</span>
-                          <span
-                            className={`priority-badge priority-${item.priority.toLowerCase()}`}
-                          >
-                            {item.priority} Priority
-                          </span>
-                        </div>
-                        <p className="muted">
-                          {item.category}
-                          {item.expected_purchase_date
-                            ? ` - Expected ${formatDisplayDate(item.expected_purchase_date)}`
-                            : ''}
-                        </p>
-                        {item.notes && <p className="shopping-notes">{item.notes}</p>}
-                      </div>
-
-                      <div className="shopping-actions">
-                        <button
-                          type="button"
-                          className="icon-btn-sm"
-                          aria-label={`Edit ${item.name}`}
-                          onClick={() => openEditModal(item)}
-                        >
-                          <EditIcon size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn-sm danger-icon"
-                          aria-label={`Delete ${item.name}`}
-                          onClick={() => setConfirmDeleteItem(item)}
-                        >
-                          <TrashIcon size={15} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <h2>{items.length === 0 ? 'Your list is ready' : 'No items found'}</h2>
+              <p className="muted">
+                {items.length === 0
+                  ? 'Add the things you need, then check them off as you shop.'
+                  : 'Try another search or clear the filters to see your items.'}
+              </p>
+              {items.length === 0 ? (
+                <button type="button" className="primary" onClick={openAddModal}>
+                  <PlusCircleIcon size={17} />
+                  <span>Add your first item</span>
+                </button>
+              ) : hasActiveFilters ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setCategoryFilter(null);
+                    setStatusFilter('all');
+                  }}
+                >
+                  Clear filters
+                </button>
+              ) : null}
             </section>
-          )}
+          ) : (
+            <>
+              {showPendingSection && (
+                <section className="card">
+                  <div className="card-head">
+                    <h2 className="card-title">To buy</h2>
+                  </div>
 
-          {/* PURCHASED ITEMS SECTION */}
-          {showPurchasedSection && (
-            <section className="card">
-              <div className="card-head">
-                <h2 className="card-title">
-                  Purchased Items ({purchasedItems.length})
-                </h2>
-              </div>
-
-              {purchasedItems.length === 0 ? (
-                <div className="empty-state">
-                  <p className="muted">No purchased items yet.</p>
-                </div>
-              ) : (
-                <div className="shopping-list">
-                  {purchasedItems.map((item) => {
-                    const alreadyAdded = item.linked_expense_id !== null;
-                    return (
-                      <div className="shopping-row purchased" key={item.id}>
+                  <div className="shopping-list">
+                    {pendingItems.map((item) => (
+                      <div className="shopping-row" key={item.id}>
                         <button
                           type="button"
                           className="check-btn"
-                          aria-label={`Restore ${item.name} to pending`}
+                          aria-label={`Mark ${item.name} as purchased`}
                           onClick={() => handleToggleCheck(item)}
                         >
-                          <span className="checkbox-box checked">
-                            <CheckIcon size={14} />
-                          </span>
+                          <span className="checkbox-box" />
                         </button>
 
                         <div className="shopping-body">
-                          <span className="shopping-name done">{item.name}</span>
-                          <p className="muted">
-                            {item.category}
-                            {item.completed_at
-                              ? ` - Purchased on ${formatDisplayDate(item.completed_at)}`
-                              : ''}
-                          </p>
-                          {item.notes && <p className="shopping-notes">{item.notes}</p>}
-
-                          <div className="purchased-footer">
-                            {alreadyAdded ? (
-                              <span className="added-expense-pill">
-                                Added to Expenses
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="pill-action"
-                                onClick={() => onAddToExpenses(item)}
-                              >
-                                Add to Expenses
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              className="link-btn"
-                              onClick={() => handleToggleCheck(item)}
+                          <div className="shopping-title-line">
+                            <span className="shopping-name">{item.name}</span>
+                            <span
+                              className={`priority-badge priority-${item.priority.toLowerCase()}`}
                             >
-                              Restore
-                            </button>
+                              {item.priority} Priority
+                            </span>
                           </div>
+                          <div className="shopping-meta">
+                            <span className="shopping-category-tag">{item.category}</span>
+                            {item.expected_purchase_date && (
+                              <span>
+                                Expected {formatDisplayDate(item.expected_purchase_date)}
+                              </span>
+                            )}
+                          </div>
+                          {item.notes && <p className="shopping-notes">{item.notes}</p>}
                         </div>
 
                         <div className="shopping-actions">
+                          <button
+                            type="button"
+                            className="icon-btn-sm"
+                            aria-label={`Edit ${item.name}`}
+                            onClick={() => openEditModal(item)}
+                          >
+                            <EditIcon size={15} />
+                          </button>
                           <button
                             type="button"
                             className="icon-btn-sm danger-icon"
@@ -567,11 +475,89 @@ export default function ShoppingList({
                           </button>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
+                    ))}
+                  </div>
+                </section>
               )}
-            </section>
+
+              {showPurchasedSection && (
+                <section className="card">
+                  <div className="card-head">
+                    <h2 className="card-title">Purchased</h2>
+                  </div>
+
+                  <div className="shopping-list">
+                    {purchasedItems.map((item) => {
+                      const alreadyAdded = item.linked_expense_id !== null;
+                      return (
+                        <div className="shopping-row purchased" key={item.id}>
+                          <button
+                            type="button"
+                            className="check-btn"
+                            aria-label={`Restore ${item.name} to pending`}
+                            onClick={() => handleToggleCheck(item)}
+                          >
+                            <span className="checkbox-box checked">
+                              <CheckIcon size={14} />
+                            </span>
+                          </button>
+
+                          <div className="shopping-body">
+                            <span className="shopping-name done">{item.name}</span>
+                            <div className="shopping-meta">
+                              <span className="shopping-category-tag">
+                                {item.category}
+                              </span>
+                              {item.completed_at && (
+                                <span>
+                                  Purchased {formatDisplayDate(item.completed_at)}
+                                </span>
+                              )}
+                            </div>
+                            {item.notes && <p className="shopping-notes">{item.notes}</p>}
+
+                            <div className="purchased-footer">
+                              {alreadyAdded ? (
+                                <span className="added-expense-pill">
+                                  Added to Expenses
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="pill-action"
+                                  onClick={() => onAddToExpenses(item)}
+                                >
+                                  Add to Expenses
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                className="link-btn"
+                                onClick={() => handleToggleCheck(item)}
+                              >
+                                Restore
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="shopping-actions">
+                            <button
+                              type="button"
+                              className="icon-btn-sm danger-icon"
+                              aria-label={`Delete ${item.name}`}
+                              onClick={() => setConfirmDeleteItem(item)}
+                            >
+                              <TrashIcon size={15} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </>
           )}
         </div>
       )}

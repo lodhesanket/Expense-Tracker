@@ -81,8 +81,10 @@
   (the latest versions broke the Android build before). Run npx cap sync android after.
 - Export: build a JSON file with { app: 'expense-tracker', version: 1, exportedAt,
   categories, expenses (include soft deleted rows), income }, save it to the cache
-  directory as expense-backup-YYYY-MM-DD.json, then open the Share sheet so the user
-  can send it to Google Drive or WhatsApp.
+  directory as expense-backup-YYYY-MM-DD.json, ask for a recipient email address, and
+  open a native email draft with the JSON attached. The user reviews and sends it;
+  the app never sends email in the background. Use the approved
+  @capawesome/capacitor-mail-composer@0.2.2 dependency and run npx cap sync android.
 - Import: an <input type="file" accept=".json"> that reads the file with FileReader
   - Validate the structure and version before touching the database
   - Ask for confirmation, then choose one of two modes: Merge (skip entries that already
@@ -110,8 +112,8 @@
 - Right: one action slot per screen (Home: set income, History: export backup)
 - The header stays fixed at the top while the content scrolls underneath
 - Make the Android status bar wine coloured by setting it in the Android
-  styles and theme XML. Do NOT install @capacitor/status-bar or any new
-  Capacitor plugin.
+  styles and theme XML. Do NOT install @capacitor/status-bar. The mail composer
+  is the sole approved Capacitor plugin addition for email backup.
 
 ### Motion
 - Library: install framer-motion at an exact pinned version. It is a web

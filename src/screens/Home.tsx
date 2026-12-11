@@ -8,27 +8,22 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MoonIcon,
-  SettingsIcon,
-  ShoppingBagIcon,
   SunIcon,
   UtensilsIcon,
   WalletIcon,
   XIcon,
 } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
-import SettingsSheet from '../components/SettingsSheet';
 import TransactionModal from '../components/TransactionModal';
 import {
   type CategorySpend,
   type Expense,
-  type ShoppingSummary,
   type TiffinLogRow,
   type TiffinMonthSummary,
   type TiffinType,
   addExtraTiffin,
   getBudgetsForMonth,
   getExpensesInRange,
-  getShoppingSummary,
   getTiffinLogsForDate,
   getTiffinLogsForMonth,
   getTiffinRates,
@@ -52,7 +47,6 @@ import {
 } from '../db/ranges';
 
 interface HomeProps {
-  username: string;
   monthAnchor: Date;
   dataVersion: number;
   onMonthChange: (nextAnchor: Date) => void;
@@ -61,10 +55,7 @@ interface HomeProps {
   onEditExpense: (expense: Expense) => void;
   onViewAllToday: () => void;
   onOpenBudgets: () => void;
-  onOpenShoppingList: () => void;
-  onQuickAddShoppingItem: () => void;
   onOpenTiffinTracker: () => void;
-  onLogout: () => void;
   onOpenNavigation: () => void;
 }
 
@@ -76,7 +67,6 @@ function formatTime(iso: string): string {
 }
 
 export default function Home({
-  username,
   monthAnchor,
   dataVersion,
   onMonthChange,
@@ -85,10 +75,7 @@ export default function Home({
   onEditExpense,
   onViewAllToday,
   onOpenBudgets,
-  onOpenShoppingList,
-  onQuickAddShoppingItem,
   onOpenTiffinTracker,
-  onLogout,
   onOpenNavigation,
 }: HomeProps) {
   const prefersReduced = useReducedMotion();
@@ -100,11 +87,6 @@ export default function Home({
   const [categorySpend, setCategorySpend] = useState<CategorySpend[]>([]);
   const [todayExpenses, setTodayExpenses] = useState<Expense[]>([]);
   const [todayTotal, setTodayTotal] = useState(0);
-  const [shoppingSummary, setShoppingSummary] = useState<ShoppingSummary>({
-    total: 0,
-    pending: 0,
-    purchased: 0,
-  });
   const [todayTiffinLogs, setTodayTiffinLogs] = useState<TiffinLogRow[]>([]);
   const [monthTiffinSummary, setMonthTiffinSummary] = useState<TiffinMonthSummary>(() =>
     summarizeTiffinLogs([])
@@ -115,7 +97,6 @@ export default function Home({
 
   // Modal & sheet state
   const [selectedTx, setSelectedTx] = useState<Expense | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
   const [showBudgetSheet, setShowBudgetSheet] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState('');
   const [budgetError, setBudgetError] = useState('');
@@ -150,7 +131,6 @@ export default function Home({
       spendByCategory(mFrom, mTo),
       getExpensesInRange(dFrom, dTo),
       summaryForRange(dFrom, dTo),
-      getShoppingSummary(),
       getTiffinLogsForDate(todayKey),
       getTiffinLogsForMonth(monthKey),
     ])
@@ -161,7 +141,6 @@ export default function Home({
           catRows,
           tRows,
           tSummary,
-          shopSum,
           todayTiffin,
           monthTiffin,
         ]) => {
@@ -172,7 +151,6 @@ export default function Home({
           setCategorySpend(catRows);
           setTodayExpenses(tRows);
           setTodayTotal(tSummary.totalSpent);
-          setShoppingSummary(shopSum);
           setTodayTiffinLogs(todayTiffin);
           setMonthTiffinSummary(summarizeTiffinLogs(monthTiffin));
           setError('');
@@ -338,14 +316,6 @@ export default function Home({
             onClick={() => onMonthChange(shiftMonth(monthAnchor, 1))}
           >
             <ChevronRightIcon size={18} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Settings and backup"
-            onClick={() => setShowSettings(true)}
-          >
-            <SettingsIcon size={18} />
           </button>
         </div>
       </header>
@@ -683,45 +653,6 @@ export default function Home({
             </div>
           </section>
 
-          {/* Compact Shopping List Integration Card */}
-          <section className="card home-col-full" aria-label="My Shopping List summary">
-            <div className="card-head">
-              <div className="tx-left">
-                <span
-                  className="cat-icon-badge"
-                  style={{ backgroundColor: 'var(--purple-light)', color: 'var(--purple)' }}
-                >
-                  <ShoppingBagIcon size={18} />
-                </span>
-                <div>
-                  <h2 className="card-title">My Shopping List</h2>
-                  <p className="muted">
-                    {shoppingSummary.pending}{' '}
-                    {shoppingSummary.pending === 1 ? 'Item' : 'Items'} Pending -{' '}
-                    {shoppingSummary.purchased}{' '}
-                    {shoppingSummary.purchased === 1 ? 'Item' : 'Items'} Purchased
-                  </p>
-                </div>
-              </div>
-
-              <div className="header-actions">
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={onQuickAddShoppingItem}
-                >
-                  + Add Item
-                </button>
-                <button
-                  type="button"
-                  className="pill-action"
-                  onClick={onOpenShoppingList}
-                >
-                  View List
-                </button>
-              </div>
-            </div>
-          </section>
         </div>
       )}
 
@@ -802,18 +733,6 @@ export default function Home({
           onEditExpense(tx);
         }}
         onConfirmDelete={handleDeleteTx}
-      />
-
-      {/* Settings & Backup Sheet */}
-      <SettingsSheet
-        open={showSettings}
-        username={username}
-        onClose={() => setShowSettings(false)}
-        onDataChanged={onDataChanged}
-        onOpenBudgets={onOpenBudgets}
-        onOpenShoppingList={onOpenShoppingList}
-        onOpenTiffin={onOpenTiffinTracker}
-        onLogout={onLogout}
       />
 
       {/* Undo Snackbar */}

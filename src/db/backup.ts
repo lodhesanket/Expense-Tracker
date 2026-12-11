@@ -1,6 +1,6 @@
 // src/db/backup.ts
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
+import { MailComposer } from '@capawesome/capacitor-mail-composer';
 import { format } from 'date-fns';
 import {
   type BackupPayload,
@@ -342,12 +342,23 @@ export function readBackupFile(file: File): Promise<string> {
   });
 }
 
-// Write a full JSON backup to the cache directory and open the Android Share sheet
-export async function exportBackupAndShare(): Promise<{
+// Write a full JSON backup to the cache directory and open a prefilled email draft
+export async function exportBackupAndEmail(recipient: string): Promise<{
   fileName: string;
   expenseCount: number;
   incomeCount: number;
+  status: 'sent' | 'saved' | 'canceled' | 'unknown';
 }> {
+  const cleanRecipient = recipient.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanRecipient)) {
+    throw new Error('Enter a valid email address.');
+  }
+
+  const availability = await MailComposer.canComposeMail();
+  if (!availability.canCompose) {
+    throw new Error('No email app is available on this device.');
+  }
+
   const payload = await exportAllData();
   const dateStamp = format(new Date(), 'yyyy-MM-dd');
   const fileName = `expense-backup-${dateStamp}.json`;
@@ -359,15 +370,17 @@ export async function exportBackupAndShare(): Promise<{
     encoding: Encoding.UTF8,
   });
 
-  await Share.share({
-    title: fileName,
-    files: [written.uri],
-    dialogTitle: 'Export expense backup',
+  const result = await MailComposer.composeMail({
+    to: [cleanRecipient],
+    subject: `Expense Tracker backup - ${dateStamp}`,
+    body: 'Your Expense Tracker backup is attached. Review it and send it from your email app.',
+    attachments: [{ path: written.uri }],
   });
 
   return {
     fileName,
     expenseCount: payload.expenses.length,
     incomeCount: payload.income.length,
+    status: result.status,
   };
 }

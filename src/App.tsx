@@ -13,6 +13,7 @@ import {
   ReportsIcon,
 } from './components/Icons';
 import SideDrawer, { type AppRoute } from './components/SideDrawer';
+import SettingsSheet from './components/SettingsSheet';
 import { type Expense, type ShoppingItem } from './db/queries';
 import AddExpense from './screens/AddExpense';
 import History, { type HistoryViewMode } from './screens/History';
@@ -61,6 +62,7 @@ export default function App() {
     return initial === 'login' ? 'home' : initial;
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Shared anchors across Home, History, and Reports
   const [monthAnchor, setMonthAnchor] = useState<Date>(currentMonthAnchor);
@@ -75,7 +77,6 @@ export default function App() {
   const [tiffinBillPrefill, setTiffinBillPrefill] = useState<TiffinBillPrefill | null>(
     null
   );
-  const [openShoppingAdd, setOpenShoppingAdd] = useState(false);
 
   // Incremented after any write so all screens and charts stay consistent
   const [dataVersion, setDataVersion] = useState(0);
@@ -139,10 +140,11 @@ export default function App() {
   function handleLogout() {
     logoutSession();
     setSession(null);
+    setSidebarOpen(false);
+    setSettingsOpen(false);
     setEditingExpense(null);
     setShoppingPrefill(null);
     setTiffinBillPrefill(null);
-    setOpenShoppingAdd(false);
     window.location.hash = '#/login';
   }
 
@@ -207,11 +209,6 @@ export default function App() {
     navigateTo('reports');
   }
 
-  function handleOpenShoppingList(openAdd = false) {
-    setOpenShoppingAdd(openAdd);
-    navigateTo('shopping');
-  }
-
   // Unauthenticated gate: render only Login screen and block all protected routes
   if (!session) {
     return (
@@ -229,7 +226,6 @@ export default function App() {
       <main className="app">
         {route === 'home' && (
           <Home
-            username={session.username}
             monthAnchor={monthAnchor}
             dataVersion={dataVersion}
             onMonthChange={setMonthAnchor}
@@ -238,10 +234,7 @@ export default function App() {
             onEditExpense={handleEditExpense}
             onViewAllToday={handleViewAllToday}
             onOpenBudgets={handleOpenBudgets}
-            onOpenShoppingList={() => handleOpenShoppingList(false)}
-            onQuickAddShoppingItem={() => handleOpenShoppingList(true)}
             onOpenTiffinTracker={() => navigateTo('tiffin')}
-            onLogout={handleLogout}
             onOpenNavigation={() => setSidebarOpen(true)}
           />
         )}
@@ -300,8 +293,6 @@ export default function App() {
         {route === 'shopping' && (
           <ShoppingList
             dataVersion={dataVersion}
-            openAddOnMount={openShoppingAdd}
-            onConsumeOpenAdd={() => setOpenShoppingAdd(false)}
             onBackHome={() => navigateTo('home')}
             onDataChanged={bumpDataVersion}
             onAddToExpenses={handleAddToExpensesFromShopping}
@@ -335,10 +326,21 @@ export default function App() {
           setSidebarOpen(false);
           navigateTo(target);
         }}
+        onOpenSettings={() => {
+          setSidebarOpen(false);
+          setSettingsOpen(true);
+        }}
         onLogout={() => {
           setSidebarOpen(false);
           handleLogout();
         }}
+      />
+
+      <SettingsSheet
+        open={settingsOpen}
+        username={session.username}
+        onClose={() => setSettingsOpen(false)}
+        onDataChanged={bumpDataVersion}
       />
 
       {/* Fixed 4-item Bottom Navigation */}

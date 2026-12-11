@@ -38,8 +38,7 @@ The app is packaged as an Android application and is styled for mobile use with 
 - Category spending bars sorted from largest to smallest.
 - Daily spending and the user's recent spending overview.
 - Budget progress for the selected month.
-- Shortcut cards for shopping and tiffin features.
-- Settings, logout, and other quick actions.
+- Daily tiffin tracking card; Shopping List and Tiffin Tracker are available from the navigation drawer.
 - Shimmer loading states, visible errors, count-up animations, bar growth, and reduced-motion support.
 
 ### History
@@ -95,7 +94,8 @@ The app is packaged as an Android application and is styled for mobile use with 
 
 - Export a versioned JSON backup containing categories, expenses, income, budgets, shopping items, tiffin logs, and notes.
 - Include soft-deleted expense rows in exported backups.
-- Save exports to the Capacitor cache and open the native Share sheet.
+- Ask for an email address, save the backup to the Capacitor cache, and open a prefilled email draft with the JSON attached.
+- Leave sending to the user in their mail app; the app does not send emails in the background.
 - Import JSON files from the device using a file picker.
 - Validate backup structure and version before database changes.
 - Offer merge mode, which skips duplicate expenses and duplicate income entries.
@@ -123,6 +123,7 @@ The app is packaged as an Android application and is styled for mobile use with 
 - Hash-based protected routes for Home, Add, History, Reports, Shopping, Tiffin, and Login.
 - Four-item bottom navigation for Home, Add, History, and Reports.
 - A left-side navigation drawer links to all sections, including Notes.
+- Settings and logout are available from the drawer; Settings is reserved for backup, import, and account actions.
 - Active navigation indicator and selected-screen motion.
 - Shared state is preserved while navigating between screens.
 
