@@ -3,7 +3,7 @@
 ## Project state (already working, do not rebuild)
 - Folder: D:\Expense-tracker\expense-tracker (Windows, PowerShell)
 - Stack: Vite, React, TypeScript, Capacitor (Android), @capacitor-community/sqlite
-- Data lives only on the phone in SQLite. No backend, no hosting.
+- Current app screens store data on the phone in SQLite. Vercel and Neon backend foundations are being added, but cloud authentication and data storage are not yet connected to the app.
 - Done: SQLite setup (src/db/database.ts), queries (src/db/queries.ts),
   Add expense screen (src/screens/AddExpense.tsx), rose wine styling (src/index.css)
 - Existing tables: categories, expenses, income (see src/db/database.ts)

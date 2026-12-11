@@ -2,7 +2,7 @@
 
 ## Overview
 
-Expense Tracker is an Android-focused personal finance app built with React, TypeScript, Vite, Capacitor, and SQLite. It keeps financial and utility data on the user's phone and does not require a backend or hosted database.
+Expense Tracker is an Android-focused personal finance app built with React, TypeScript, Vite, Capacitor, and SQLite. The current app screens still use on-device data; a separate Vercel and Neon backend foundation is being prepared for the cloud migration.
 
 The app is packaged as an Android application and is styled for mobile use with safe-area support, large tap targets, an offline bundled font, and a wine-themed visual system.
 
@@ -17,6 +17,7 @@ The app is packaged as an Android application and is styled for mobile use with 
 - Login, password setup, password update, session validation, and logout are implemented.
 - Protected routes redirect unauthenticated users to the login screen.
 - Account settings allow the signed-in user to change passwords and log out.
+- Cloud authentication API foundations are documented below but are not yet connected to the app screens.
 
 ### Expense Management
 
@@ -103,6 +104,17 @@ The app is packaged as an Android application and is styled for mobile use with 
 - Run database imports in a transaction so a failure makes no partial changes.
 - Show imported and skipped entry counts.
 - Remind the user to export on the first day of each month.
+
+### Cloud Backend Foundation
+
+- Add Vercel serverless API routes backed by Neon PostgreSQL.
+- Create cloud tables for users, sessions, and all current finance and utility data.
+- Support email verification, password reset, secure cookie sessions, and user/admin roles.
+- Assign the first admin only to the verified address configured by the server.
+- Keep SMTP and database credentials in server-side environment variables.
+- Use SMTP for account verification and password-reset messages.
+- The app still uses local authentication and SQLite; cloud login, data APIs, and migration are future phases.
+- See the [Vercel deployment guide](docs/VERCEL_DEPLOYMENT_GUIDE.md) for step-by-step setup.
 
 ## Architecture
 
