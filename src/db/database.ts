@@ -14,9 +14,10 @@ const DB_NAME = 'expenses';
 // Additive schema so existing user data survives every app update
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS categories (
-    id    INTEGER PRIMARY KEY AUTOINCREMENT,
-    name  TEXT NOT NULL UNIQUE,
-    color TEXT NOT NULL
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT NOT NULL UNIQUE,
+    color     TEXT NOT NULL,
+    parent_id INTEGER REFERENCES categories(id)
   );
 
   CREATE TABLE IF NOT EXISTS expenses (
@@ -67,12 +68,33 @@ const SCHEMA = `
     created_at  TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS tiffin_advances (
+    month        TEXT PRIMARY KEY,
+    amount_paise INTEGER NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS notes (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     title      TEXT NOT NULL,
     content    TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS expense_templates (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    label       TEXT NOT NULL,
+    amount      INTEGER NOT NULL,
+    category_id INTEGER NOT NULL REFERENCES categories(id),
+    created_at  TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS activity_logs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    section    TEXT NOT NULL,
+    action     TEXT NOT NULL,
+    created_at TEXT NOT NULL
   );
 
   CREATE INDEX IF NOT EXISTS idx_expenses_spent_at ON expenses(spent_at);
@@ -82,6 +104,7 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_shopping_status ON shopping_items(status);
   CREATE INDEX IF NOT EXISTS idx_tiffin_logs_date ON tiffin_logs(date);
   CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at);
+  CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at ON activity_logs(created_at);
 `;
 
 // Starter categories that match the app's five core spending groups
@@ -107,6 +130,16 @@ async function ensureExpensesDetailsColumn(conn: SQLiteDBConnection): Promise<vo
   }
 }
 
+// Safely add optional parent_id column to categories for 1-level subcategories
+async function ensureCategoriesParentColumn(conn: SQLiteDBConnection): Promise<void> {
+  const info = await conn.query('PRAGMA table_info(categories)');
+  const columns = (info.values ?? []) as { name?: string }[];
+  const hasParent = columns.some((col) => col.name === 'parent_id');
+  if (!hasParent) {
+    await conn.execute('ALTER TABLE categories ADD COLUMN parent_id INTEGER REFERENCES categories(id)');
+  }
+}
+
 // The real opening work, run a single time
 async function openDb(): Promise<SQLiteDBConnection> {
   // After a restart the native side may still hold the connection,
@@ -122,8 +155,9 @@ async function openDb(): Promise<SQLiteDBConnection> {
   // Create tables and indexes if missing
   await conn.execute(SCHEMA);
 
-  // Add optional notes column for databases created in earlier phases
+  // Add optional notes and category parent_id columns for existing databases
   await ensureExpensesDetailsColumn(conn);
+  await ensureCategoriesParentColumn(conn);
 
   // Add the starter categories, skipping any that already exist
   for (const [name, color] of DEFAULT_CATEGORIES) {

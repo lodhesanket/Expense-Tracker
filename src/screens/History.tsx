@@ -205,11 +205,15 @@ export default function History({
   const filteredExpenses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rawExpenses.filter((item) => {
-      if (filterCategoryId !== null && item.category_id !== filterCategoryId) {
+      if (
+        filterCategoryId !== null &&
+        item.category_id !== filterCategoryId &&
+        item.parent_category_id !== filterCategoryId
+      ) {
         return false;
       }
       if (q) {
-        const hay = `${item.note} ${item.details} ${item.category_name}`.toLowerCase();
+        const hay = `${item.note} ${item.details} ${item.category_name} ${item.parent_category_name ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

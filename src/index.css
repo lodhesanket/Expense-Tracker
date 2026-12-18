@@ -892,8 +892,8 @@ h3 {
 
 .donut-svg-wrap {
   position: relative;
-  width: 156px;
-  height: 156px;
+  width: 136px;
+  height: 136px;
   margin: 0 auto;
 }
 
@@ -920,7 +920,7 @@ h3 {
 }
 
 .donut-center-value {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -929,7 +929,13 @@ h3 {
 .donut-legend {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
+}
+
+.legend-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .legend-row {
@@ -947,6 +953,16 @@ h3 {
   min-width: 0;
 }
 
+.legend-cat-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .legend-dot {
   width: 10px;
   height: 10px;
@@ -955,19 +971,19 @@ h3 {
 }
 
 .legend-name {
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .legend-right {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   font-variant-numeric: tabular-nums;
 }
 
 .legend-amount {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ink);
 }
 
@@ -976,6 +992,47 @@ h3 {
   text-align: right;
   font-size: 12px;
   font-weight: 600;
+  color: var(--muted);
+}
+
+.legend-pct-pill {
+  min-width: 38px;
+  text-align: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.legend-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.legend-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.legend-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 34px;
+  margin-top: 2px;
+}
+
+.legend-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -2412,4 +2469,121 @@ button.danger {
   align-items: center;
   gap: 3px;
   min-height: 6px;
+}
+
+.tiffin-settlement-box {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tiffin-settlement-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tiffin-settlement-amount {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tiffin-hero-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 480px) {
+  .tiffin-hero-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.tiffin-leave-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tiffin-leave-chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+/* Color Theme Selector */
+.theme-entry-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+}
+
+.theme-entry-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.theme-swatch-sm {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.theme-card {
+  min-height: 56px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-card.on {
+  border-color: var(--purple);
+  background: var(--purple-light);
+  color: var(--purple-dark);
+}
+
+.theme-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.theme-card-label {
+  font-size: 13px;
+  font-weight: 600;
 }

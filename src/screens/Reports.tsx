@@ -2,8 +2,8 @@
 import { format } from 'date-fns';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
+import BudgetUnlockModal from '../components/BudgetUnlockModal';
 import {
-  DailyBarChart,
   DonutChart,
   MonthlyTrendChart,
 } from '../components/Charts';
@@ -11,20 +11,25 @@ import {
   CategoryIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  LockIcon,
   XIcon,
 } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
 import {
+  exportExpensesCsvAndShare,
+  exportExpensesPdfAndShare,
+} from '../db/expenseExport';
+import {
   type BudgetRow,
   type Category,
   type CategorySpend,
-  type DailySpendPoint,
+  type Expense,
   type MonthlySpendPoint,
   copyBudgetsToMonth,
   deleteBudget,
   getBudgetsForMonth,
   getCategories,
-  getDailySpendingForMonth,
+  getExpensesInRange,
   getIncomeForMonth,
   getMonthlyBreakdownForYear,
   getMonthlyTrend,
@@ -53,6 +58,9 @@ interface ReportsProps {
   monthAnchor: Date;
   yearAnchor: number;
   dataVersion: number;
+  budgetsUnlocked: boolean;
+  onUnlockBudgets: () => void;
+  onLockBudgets: () => void;
   onSubTabChange: (tab: ReportsSubTab) => void;
   onMonthChange: (next: Date) => void;
   onYearChange: (next: number) => void;
@@ -65,6 +73,9 @@ export default function Reports({
   monthAnchor,
   yearAnchor,
   dataVersion,
+  budgetsUnlocked,
+  onUnlockBudgets,
+  onLockBudgets,
   onSubTabChange,
   onMonthChange,
   onYearChange,
@@ -82,7 +93,7 @@ export default function Reports({
   const [monthIncome, setMonthIncome] = useState(0);
   const [monthSpent, setMonthSpent] = useState(0);
   const [monthCategories, setMonthCategories] = useState<CategorySpend[]>([]);
-  const [dailyPoints, setDailyPoints] = useState<DailySpendPoint[]>([]);
+  const [monthExpenses, setMonthExpenses] = useState<Expense[]>([]);
   const [trendPoints, setTrendPoints] = useState<MonthlySpendPoint[]>([]);
   const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [budgets, setBudgets] = useState<BudgetRow[]>([]);
@@ -103,6 +114,9 @@ export default function Reports({
   const [savingBudget, setSavingBudget] = useState(false);
 
   const [showIncomeModal, setShowIncomeModal] = useState(false);
+  const [showUnlockModal, setShowUnlockModal] = useState(false);
+  const [exportingKind, setExportingKind] = useState<'csv' | 'pdf' | null>(null);
+  const [exportMessage, setExportMessage] = useState('');
   const [incomeInput, setIncomeInput] = useState('');
   const [incomeError, setIncomeError] = useState('');
   const [savingIncome, setSavingIncome] = useState(false);
@@ -117,7 +131,7 @@ export default function Reports({
       incomeForRange([monthKey]),
       summaryForRange(from, to),
       spendByCategory(from, to),
-      getDailySpendingForMonth(monthAnchor),
+      getExpensesInRange(from, to),
       getMonthlyTrend(monthAnchor, 6),
       getCategories(),
       getBudgetsForMonth(monthKey),
@@ -128,7 +142,7 @@ export default function Reports({
           inc,
           summary,
           catSpend,
-          daily,
+          mExpenses,
           trend,
           cats,
           monthBudgets,
@@ -138,7 +152,7 @@ export default function Reports({
           setMonthIncome(inc);
           setMonthSpent(summary.totalSpent);
           setMonthCategories(catSpend);
-          setDailyPoints(daily);
+          setMonthExpenses(mExpenses);
           setTrendPoints(trend);
           setAllCategories(cats);
           setBudgets(monthBudgets);
@@ -195,6 +209,50 @@ export default function Reports({
     ? Math.round((monthSpent / overallBudget) * 100)
     : 0;
   const monthSavings = monthIncome - monthSpent;
+
+  // Compute monthly spending highlights and top 3 largest expenses
+  const monthlyInsights = useMemo(() => {
+    const dayTotals = new Map<string, { label: string; total: number }>();
+    for (const tx of monthExpenses) {
+      const d = new Date(tx.spent_at);
+      const key = format(d, 'yyyy-MM-dd');
+      const prev = dayTotals.get(key);
+      if (prev) {
+        prev.total += tx.amount;
+      } else {
+        dayTotals.set(key, { label: format(d, 'd MMM'), total: tx.amount });
+      }
+    }
+
+    let peakDay: { label: string; total: number } | null = null;
+    for (const entry of dayTotals.values()) {
+      if (!peakDay || entry.total > peakDay.total) {
+        peakDay = entry;
+      }
+    }
+
+    const now = new Date();
+    const daysInMonth = new Date(
+      monthAnchor.getFullYear(),
+      monthAnchor.getMonth() + 1,
+      0
+    ).getDate();
+    const elapsedDays = isCurrentMonth(monthAnchor, now)
+      ? Math.max(1, now.getDate())
+      : daysInMonth;
+    const dailyAverage = monthSpent > 0 ? Math.round(monthSpent / elapsedDays) : 0;
+
+    const topExpenses = [...monthExpenses]
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 3);
+
+    return {
+      dailyAverage,
+      peakDay,
+      activeSpendDays: dayTotals.size,
+      topExpenses,
+    };
+  }, [monthExpenses, monthAnchor, monthSpent]);
 
   // Derived Yearly Summary metrics (counting only months with data in monthly average)
   const yearlyMetrics = useMemo(() => {
@@ -308,6 +366,37 @@ export default function Reports({
     }
   }
 
+  async function handleExportMonthly(kind: 'csv' | 'pdf') {
+    if (exportingKind) return;
+    setExportingKind(kind);
+    setError('');
+    setExportMessage('');
+    try {
+      const { from, to } = getMonthRange(monthAnchor);
+      const rows = await getExpensesInRange(from, to);
+      const fileName =
+        kind === 'csv'
+          ? await exportExpensesCsvAndShare(rows, monthLabel, monthKey)
+          : await exportExpensesPdfAndShare(
+              rows,
+              monthLabel,
+              monthKey,
+              monthSpent,
+              monthCategories
+            );
+      setExportMessage(`Exported ${fileName}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.toLowerCase().includes('cancel')) {
+        setError('Export saved to cache, but sharing was canceled.');
+      } else {
+        setError('Could not export expenses: ' + msg);
+      }
+    } finally {
+      setExportingKind(null);
+    }
+  }
+
   const monthLabel = format(monthAnchor, 'MMMM yyyy');
   const nextMonthDisabled = isCurrentMonth(monthAnchor);
 
@@ -389,6 +478,11 @@ export default function Reports({
           {error}
         </p>
       )}
+      {exportMessage && (
+        <p className="success" style={{ marginBottom: 12 }}>
+          {exportMessage}
+        </p>
+      )}
 
       {/* MONTHLY REPORT */}
       {subTab === 'monthly' && (
@@ -421,21 +515,52 @@ export default function Reports({
               <div className="metric-box">
                 <span className="metric-label">Monthly Budget</span>
                 <strong className="metric-value">
-                  {hasOverallBudget ? formatRupees(overallBudget) : 'Not set'}
+                  {!budgetsUnlocked
+                    ? 'Locked'
+                    : hasOverallBudget
+                      ? formatRupees(overallBudget)
+                      : 'Not set'}
                 </strong>
               </div>
               <div className="metric-box">
                 <span className="metric-label">Remaining Budget</span>
                 <strong className="metric-value">
-                  {hasOverallBudget ? formatRupees(remainingBudget) : '-'}
+                  {!budgetsUnlocked
+                    ? 'Locked'
+                    : hasOverallBudget
+                      ? formatRupees(remainingBudget)
+                      : '-'}
                 </strong>
               </div>
               <div className="metric-box">
                 <span className="metric-label">Budget Usage</span>
                 <strong className="metric-value">
-                  {hasOverallBudget ? `${budgetUsagePct}%` : '-'}
+                  {!budgetsUnlocked
+                    ? 'Locked'
+                    : hasOverallBudget
+                      ? `${budgetUsagePct}%`
+                      : '-'}
                 </strong>
               </div>
+            </div>
+
+            <div className="form-row-2">
+              <button
+                type="button"
+                className="secondary"
+                disabled={exportingKind !== null}
+                onClick={() => handleExportMonthly('csv')}
+              >
+                {exportingKind === 'csv' ? 'Exporting CSV...' : 'Export Month CSV'}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={exportingKind !== null}
+                onClick={() => handleExportMonthly('pdf')}
+              >
+                {exportingKind === 'pdf' ? 'Exporting PDF...' : 'Export Month PDF'}
+              </button>
             </div>
           </section>
 
@@ -455,13 +580,65 @@ export default function Reports({
           </section>
 
           <section className="card">
-            <h2 className="card-title">Daily Spending</h2>
+            <h2 className="card-title">Monthly Highlights</h2>
             {monthSpent === 0 ? (
               <div className="empty-state">
-                <p className="muted">No daily spending to chart this month.</p>
+                <p className="muted">No spending highlights in {monthLabel} yet.</p>
               </div>
             ) : (
-              <DailyBarChart points={dailyPoints} />
+              <div className="form-stack">
+                <div className="metrics-grid cols-3">
+                  <div className="metric-box">
+                    <span className="metric-label">Daily Average</span>
+                    <strong className="metric-value">
+                      {formatRupees(monthlyInsights.dailyAverage)}
+                    </strong>
+                  </div>
+                  <div className="metric-box">
+                    <span className="metric-label">Highest Day</span>
+                    <strong className="metric-value">
+                      {monthlyInsights.peakDay
+                        ? `${monthlyInsights.peakDay.label} (${formatRupees(monthlyInsights.peakDay.total)})`
+                        : '-'}
+                    </strong>
+                  </div>
+                  <div className="metric-box">
+                    <span className="metric-label">Active Days</span>
+                    <strong className="metric-value">
+                      {monthlyInsights.activeSpendDays}{' '}
+                      {monthlyInsights.activeSpendDays === 1 ? 'day' : 'days'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="tx-list">
+                  <p className="muted" style={{ fontWeight: 600, marginBottom: 4 }}>
+                    Top Expenses
+                  </p>
+                  {monthlyInsights.topExpenses.map((tx) => {
+                    const accent = getCategoryAccent(tx.category_name, tx.category_color);
+                    return (
+                      <div className="tx-row" key={tx.id}>
+                        <div className="tx-left">
+                          <span
+                            className="cat-icon-badge"
+                            style={{ backgroundColor: `${accent}1A`, color: accent }}
+                          >
+                            <CategoryIcon name={tx.category_name} size={18} />
+                          </span>
+                          <div className="tx-text">
+                            <span className="tx-note">{tx.note}</span>
+                            <span className="tx-meta">
+                              {tx.category_name} - {format(new Date(tx.spent_at), 'd MMM')}
+                            </span>
+                          </div>
+                        </div>
+                        <strong className="tx-amount">{formatRupees(tx.amount)}</strong>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </section>
 
@@ -548,8 +725,54 @@ export default function Reports({
       )}
 
       {/* MONTHLY BUDGET MANAGEMENT */}
-      {subTab === 'budgets' && (
+      {subTab === 'budgets' && !budgetsUnlocked && (
+        <section className="card">
+          <div className="empty-state">
+            <span
+              className="cat-icon-badge"
+              style={{
+                backgroundColor: 'var(--purple-light)',
+                color: 'var(--purple-dark)',
+              }}
+            >
+              <LockIcon size={20} />
+            </span>
+            <h2 className="card-title">Budgets Locked</h2>
+            <p className="muted">
+              Approve with fingerprint or your 4-digit PIN to view and edit monthly budgets.
+            </p>
+            <button
+              type="button"
+              className="primary"
+              style={{ maxWidth: 260 }}
+              onClick={() => setShowUnlockModal(true)}
+            >
+              Unlock Budgets
+            </button>
+          </div>
+        </section>
+      )}
+
+      {subTab === 'budgets' && budgetsUnlocked && (
         <div className="reports-grid">
+          <section className="card reports-col-full">
+            <div className="card-head">
+              <div>
+                <h2 className="card-title">Budget Access Unlocked</h2>
+                <p className="muted">Auto-locks when you leave the app</p>
+              </div>
+              <button
+                type="button"
+                className="pill-action"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={onLockBudgets}
+              >
+                <LockIcon size={14} />
+                <span>Lock</span>
+              </button>
+            </div>
+          </section>
+
           {budgets.length === 0 && prevBudgetMonth && (
             <section className="card reports-col-full">
               <div className="card-head">
@@ -641,7 +864,9 @@ export default function Reports({
           <section className="card reports-col-full">
             <h2 className="card-title">Category Budgets</h2>
 
-            {allCategories.map((cat) => {
+            {allCategories
+              .filter((cat) => cat.parent_id === null || cat.parent_id === undefined)
+              .map((cat) => {
               const bud = budgets.find((b) => b.category_id === cat.id) ?? null;
               const spentObj = monthCategories.find((c) => c.category_id === cat.id);
               const spent = spentObj ? spentObj.total : 0;
@@ -838,6 +1063,16 @@ export default function Reports({
             </div>
           </div>
         </div>
+      )}
+      {/* Budget Unlock Approval Modal */}
+      {showUnlockModal && (
+        <BudgetUnlockModal
+          onClose={() => setShowUnlockModal(false)}
+          onUnlocked={() => {
+            setShowUnlockModal(false);
+            onUnlockBudgets();
+          }}
+        />
       )}
     </motion.div>
   );

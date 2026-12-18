@@ -3,14 +3,15 @@ import { format } from 'date-fns';
 import { getDb } from './database';
 import { formatMonthKey, getMonthRange, getYearRange } from './ranges';
 
-// Shape of a category row
+// Shape of a category row (1-level hierarchy: parent_id null = main category)
 export interface Category {
   id: number;
   name: string;
   color: string;
+  parent_id?: number | null;
 }
 
-// Shape of an expense row joined with its category
+// Shape of an expense row joined with its category and optional parent category
 export interface Expense {
   id: number;
   amount: number; // in paise
@@ -20,14 +21,24 @@ export interface Expense {
   spent_at: string; // ISO date and time
   category_name: string;
   category_color: string;
+  parent_category_id?: number | null;
+  parent_category_name?: string | null;
 }
 
-// Aggregated spending for a single category in a period
+export interface SubcategorySpend {
+  category_id: number;
+  category_name: string;
+  category_color: string;
+  total: number; // in paise
+}
+
+// Aggregated spending for a main category in a period (includes any subcategory totals)
 export interface CategorySpend {
   category_id: number;
   category_name: string;
   category_color: string;
   total: number; // in paise
+  subcategories?: SubcategorySpend[];
 }
 
 // Total spending summary for a period
@@ -153,6 +164,37 @@ export interface TiffinMonthSummary {
   activeDays: number;
 }
 
+export interface TiffinAdvanceRow {
+  month: string; // YYYY-MM
+  amount_paise: number;
+  updated_at: string;
+}
+
+export interface ExpenseTemplate {
+  id: number;
+  label: string;
+  amount: number; // in paise
+  category_id: number;
+  category_name: string;
+  category_color: string;
+  created_at: string;
+}
+
+export interface RawExpenseTemplateRow {
+  id: number;
+  label: string;
+  amount: number;
+  category_id: number;
+  created_at: string;
+}
+
+export interface ActivityLogRow {
+  id: number;
+  section: string;
+  action: string;
+  created_at: string;
+}
+
 // JSON structure written on export and validated on import
 export interface BackupPayload {
   app: 'expense-tracker';
@@ -164,7 +206,9 @@ export interface BackupPayload {
   budgets?: BudgetRow[];
   shopping_items?: ShoppingItem[];
   tiffin_logs?: TiffinLogRow[];
+  tiffin_advances?: TiffinAdvanceRow[];
   notes?: NoteEntry[];
+  expense_templates?: RawExpenseTemplateRow[];
 }
 
 export type ImportMode = 'merge' | 'replace';
@@ -176,6 +220,43 @@ export interface ImportResult {
   incomeSkipped: number;
   budgetsImported: number;
   notesImported: number;
+}
+
+// Non-blocking activity log writer; keeps the latest 200 entries
+async function recordLog(section: string, action: string): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.run(
+      'INSERT INTO activity_logs (section, action, created_at) VALUES (?, ?, ?)',
+      [section, action, new Date().toISOString()]
+    );
+    await db.run(
+      'DELETE FROM activity_logs WHERE id NOT IN (SELECT id FROM activity_logs ORDER BY id DESC LIMIT 200)'
+    );
+  } catch {
+    // Logging must never block or fail a primary user save
+  }
+}
+
+// Public helper for settings/security actions (password, PIN, etc.)
+export async function addActivityLog(section: string, action: string): Promise<void> {
+  await recordLog(section, action);
+}
+
+// Load recent short activity logs, newest first
+export async function getActivityLogs(limit = 100): Promise<ActivityLogRow[]> {
+  const db = await getDb();
+  const result = await db.query(
+    'SELECT id, section, action, created_at FROM activity_logs ORDER BY id DESC LIMIT ?',
+    [limit]
+  );
+  return (result.values ?? []) as ActivityLogRow[];
+}
+
+// Clear all stored activity logs
+export async function clearActivityLogs(): Promise<void> {
+  const db = await getDb();
+  await db.run('DELETE FROM activity_logs');
 }
 
 // Build optional spent_at date filter clause and parameters
@@ -194,11 +275,141 @@ function buildRangeFilter(
   return { clause: '', params: [] };
 }
 
-// Load all categories in consistent order
+// Load all categories in consistent order (main categories and subcategories)
 export async function getCategories(): Promise<Category[]> {
   const db = await getDb();
-  const result = await db.query('SELECT id, name, color FROM categories ORDER BY id');
+  const result = await db.query(
+    'SELECT id, name, color, parent_id FROM categories ORDER BY COALESCE(parent_id, id), parent_id IS NOT NULL, id'
+  );
   return (result.values ?? []) as Category[];
+}
+
+// Verify a candidate parent category exists and is a top-level category (1-level hierarchy)
+async function assertValidParentCategory(
+  parentId: number | null,
+  selfId?: number
+): Promise<void> {
+  if (parentId === null) return;
+  if (selfId !== undefined && parentId === selfId) {
+    throw new Error('A category cannot be its own parent');
+  }
+  const db = await getDb();
+  const res = await db.query(
+    'SELECT id, parent_id FROM categories WHERE id = ?',
+    [parentId]
+  );
+  const row = res.values?.[0] as { id?: number; parent_id?: number | null } | undefined;
+  if (!row || row.id === undefined) {
+    throw new Error('Selected parent category does not exist');
+  }
+  if (row.parent_id !== null && row.parent_id !== undefined) {
+    throw new Error('Subcategories can only be placed under a main category');
+  }
+}
+
+// Create a new custom category or subcategory after checking for case-insensitive duplicates
+export async function addCategory(
+  name: string,
+  color: string,
+  parentId: number | null = null
+): Promise<number> {
+  const cleanName = name.trim();
+  const cleanColor = color.trim() || '#7138C5';
+  if (!cleanName) {
+    throw new Error('Enter a category name');
+  }
+
+  await assertValidParentCategory(parentId);
+
+  const db = await getDb();
+  const dup = await db.query(
+    'SELECT id FROM categories WHERE LOWER(TRIM(name)) = ?',
+    [cleanName.toLowerCase()]
+  );
+  if ((dup.values ?? []).length > 0) {
+    throw new Error('A category with this name already exists');
+  }
+
+  const res = await db.run(
+    'INSERT INTO categories (name, color, parent_id) VALUES (?, ?, ?)',
+    [cleanName, cleanColor, parentId]
+  );
+  await recordLog('Categories', 'Added category');
+  if (typeof res.changes?.lastId === 'number') {
+    return res.changes.lastId;
+  }
+  const fallback = await db.query('SELECT last_insert_rowid() AS id');
+  return Number((fallback.values?.[0] as { id?: number } | undefined)?.id ?? 0);
+}
+
+// Rename, recolor, or reassign the parent of an existing category
+export async function updateCategory(
+  id: number,
+  name: string,
+  color: string,
+  parentId: number | null = null
+): Promise<void> {
+  const cleanName = name.trim();
+  const cleanColor = color.trim() || '#7138C5';
+  if (!cleanName) {
+    throw new Error('Enter a category name');
+  }
+
+  await assertValidParentCategory(parentId, id);
+
+  const db = await getDb();
+  if (parentId !== null) {
+    const childCheck = await db.query(
+      'SELECT COUNT(*) AS cnt FROM categories WHERE parent_id = ?',
+      [id]
+    );
+    const childCount = Number(
+      (childCheck.values?.[0] as { cnt?: number } | undefined)?.cnt ?? 0
+    );
+    if (childCount > 0) {
+      throw new Error('Move subcategories out of this category before nesting it');
+    }
+  }
+
+  const dup = await db.query(
+    'SELECT id FROM categories WHERE LOWER(TRIM(name)) = ? AND id != ?',
+    [cleanName.toLowerCase(), id]
+  );
+  if ((dup.values ?? []).length > 0) {
+    throw new Error('Another category already uses this name');
+  }
+
+  await db.run(
+    'UPDATE categories SET name = ?, color = ?, parent_id = ? WHERE id = ?',
+    [cleanName, cleanColor, parentId, id]
+  );
+  await recordLog('Categories', 'Updated category');
+}
+
+// Delete an unused category, blocking deletion if any expenses, budgets, templates, or subcategories reference it
+export async function deleteCategory(id: number): Promise<void> {
+  const db = await getDb();
+  const [expRef, budRef, tplRef, childRef] = await Promise.all([
+    db.query('SELECT COUNT(*) AS cnt FROM expenses WHERE category_id = ?', [id]),
+    db.query('SELECT COUNT(*) AS cnt FROM budgets WHERE category_id = ?', [id]),
+    db.query('SELECT COUNT(*) AS cnt FROM expense_templates WHERE category_id = ?', [id]),
+    db.query('SELECT COUNT(*) AS cnt FROM categories WHERE parent_id = ?', [id]),
+  ]);
+
+  const expCount = Number((expRef.values?.[0] as { cnt?: number } | undefined)?.cnt ?? 0);
+  const budCount = Number((budRef.values?.[0] as { cnt?: number } | undefined)?.cnt ?? 0);
+  const tplCount = Number((tplRef.values?.[0] as { cnt?: number } | undefined)?.cnt ?? 0);
+  const childCount = Number((childRef.values?.[0] as { cnt?: number } | undefined)?.cnt ?? 0);
+
+  if (childCount > 0) {
+    throw new Error('Delete or move subcategories first before deleting this category');
+  }
+  if (expCount > 0 || budCount > 0 || tplCount > 0) {
+    throw new Error('Cannot delete a category that is used by expenses, budgets, or templates');
+  }
+
+  await db.run('DELETE FROM categories WHERE id = ?', [id]);
+  await recordLog('Categories', 'Deleted category');
 }
 
 // Load saved notes with the most recently updated note first
@@ -257,6 +468,7 @@ export async function addExpense(
     'INSERT INTO expenses (amount, note, category_id, spent_at, details) VALUES (?, ?, ?, ?, ?)',
     [amountPaise, note, categoryId, spentAt, details]
   );
+  await recordLog('Expenses', 'Added expense');
   if (typeof res.changes?.lastId === 'number') {
     return res.changes.lastId;
   }
@@ -285,6 +497,7 @@ export async function updateExpense(
       [amountPaise, note, categoryId, details, id]
     );
   }
+  await recordLog('Expenses', 'Updated expense');
 }
 
 // Mark an expense as soft-deleted by setting deleted_at
@@ -294,12 +507,14 @@ export async function softDeleteExpense(id: number): Promise<void> {
     new Date().toISOString(),
     id,
   ]);
+  await recordLog('Expenses', 'Deleted expense');
 }
 
 // Undo a soft delete by clearing deleted_at
 export async function restoreExpense(id: number): Promise<void> {
   const db = await getDb();
   await db.run('UPDATE expenses SET deleted_at = NULL WHERE id = ?', [id]);
+  await recordLog('Expenses', 'Restored expense');
 }
 
 // Latest entries first, skipping anything soft deleted
@@ -308,9 +523,11 @@ export async function getRecentExpenses(limit = 10): Promise<Expense[]> {
   const result = await db.query(
     `SELECT e.id, e.amount, e.note, COALESCE(e.details, '') AS details,
             e.category_id, e.spent_at,
-            c.name AS category_name, c.color AS category_color
+            c.name AS category_name, c.color AS category_color,
+            p.id AS parent_category_id, p.name AS parent_category_name
        FROM expenses e
        JOIN categories c ON c.id = e.category_id
+       LEFT JOIN categories p ON p.id = c.parent_id
       WHERE e.deleted_at IS NULL
       ORDER BY e.spent_at DESC
       LIMIT ?`,
@@ -329,9 +546,11 @@ export async function getExpensesInRange(
   const result = await db.query(
     `SELECT e.id, e.amount, e.note, COALESCE(e.details, '') AS details,
             e.category_id, e.spent_at,
-            c.name AS category_name, c.color AS category_color
+            c.name AS category_name, c.color AS category_color,
+            p.id AS parent_category_id, p.name AS parent_category_name
        FROM expenses e
        JOIN categories c ON c.id = e.category_id
+       LEFT JOIN categories p ON p.id = c.parent_id
       WHERE e.deleted_at IS NULL${clause}
       ORDER BY e.spent_at DESC`,
     params
@@ -360,6 +579,7 @@ export async function summaryForRange(
 }
 
 // Spending grouped by category, sorted largest total first, skipping soft-deleted rows
+// Spending grouped by main category (rolling up subcategories), sorted largest total first
 export async function spendByCategory(
   from: string | null,
   to: string | null
@@ -368,16 +588,63 @@ export async function spendByCategory(
   const { clause, params } = buildRangeFilter(from, to, 'e');
   const result = await db.query(
     `SELECT c.id AS category_id, c.name AS category_name, c.color AS category_color,
+            p.id AS parent_id, p.name AS parent_name, p.color AS parent_color,
             COALESCE(SUM(e.amount), 0) AS total
        FROM expenses e
        JOIN categories c ON c.id = e.category_id
+       LEFT JOIN categories p ON p.id = c.parent_id
       WHERE e.deleted_at IS NULL${clause}
-      GROUP BY c.id, c.name, c.color
-      HAVING total > 0
-      ORDER BY total DESC`,
+      GROUP BY c.id, c.name, c.color, p.id, p.name, p.color
+      HAVING total > 0`,
     params
   );
-  return (result.values ?? []) as CategorySpend[];
+
+  const rawRows = (result.values ?? []) as {
+    category_id: number;
+    category_name: string;
+    category_color: string;
+    parent_id: number | null;
+    parent_name: string | null;
+    parent_color: string | null;
+    total: number;
+  }[];
+
+  const groups = new Map<number, CategorySpend>();
+  for (const row of rawRows) {
+    const amount = Number(row.total ?? 0);
+    const hasParent = row.parent_id !== null && row.parent_name !== null;
+    const rootId = hasParent ? row.parent_id! : row.category_id;
+    const rootName = hasParent ? row.parent_name! : row.category_name;
+    const rootColor = hasParent ? row.parent_color ?? row.category_color : row.category_color;
+
+    let group = groups.get(rootId);
+    if (!group) {
+      group = {
+        category_id: rootId,
+        category_name: rootName,
+        category_color: rootColor,
+        total: 0,
+        subcategories: [],
+      };
+      groups.set(rootId, group);
+    }
+    group.total += amount;
+
+    if (hasParent) {
+      group.subcategories!.push({
+        category_id: row.category_id,
+        category_name: row.category_name,
+        category_color: row.category_color,
+        total: amount,
+      });
+    }
+  }
+
+  const list = Array.from(groups.values());
+  for (const g of list) {
+    g.subcategories?.sort((a, b) => b.total - a.total);
+  }
+  return list.sort((a, b) => b.total - a.total);
 }
 
 // Aggregate daily spending in local calendar days across every day of the month
@@ -548,6 +815,7 @@ export async function upsertIncome(
      ON CONFLICT(month, source) DO UPDATE SET amount = excluded.amount`,
     [amountPaise, month, cleanSource]
   );
+  await recordLog('Income', 'Updated income');
 }
 
 // Add income to a month/source, accumulating if that source already exists in the month
@@ -564,6 +832,7 @@ export async function addIncomeEntry(
      ON CONFLICT(month, source) DO UPDATE SET amount = income.amount + excluded.amount`,
     [amountPaise, month, cleanSource]
   );
+  await recordLog('Income', 'Added income');
 }
 
 // Load all budgets (overall category_id=0 and per-category) for a 'YYYY-MM' month
@@ -589,6 +858,7 @@ export async function upsertBudget(
      ON CONFLICT(month, category_id) DO UPDATE SET amount = excluded.amount`,
     [month, categoryId, amountPaise]
   );
+  await recordLog('Budgets', 'Saved budget');
 }
 
 // Remove a month-specific budget entry
@@ -598,6 +868,7 @@ export async function deleteBudget(month: string, categoryId: number): Promise<v
     month,
     categoryId,
   ]);
+  await recordLog('Budgets', 'Removed budget');
 }
 
 // Find the most recent month earlier than targetMonth that has saved budgets
@@ -632,6 +903,7 @@ export async function copyBudgetsToMonth(
       );
     }
     await db.commitTransaction();
+    await recordLog('Budgets', 'Copied budgets');
     return sourceBudgets.length;
   } catch (e) {
     try {
@@ -869,6 +1141,10 @@ export async function setTiffinSlot(
       );
     }
     await db.commitTransaction();
+    await recordLog(
+      'Tiffin',
+      tiffinType === null ? `Skipped ${slot} tiffin` : `Saved ${slot} ${tiffinType} tiffin`
+    );
   } catch (e) {
     try {
       await db.rollbackTransaction();
@@ -893,6 +1169,7 @@ export async function addExtraTiffin(
      VALUES (?, 'extra', ?, ?, ?, ?)`,
     [dateKey, tiffinType, pricePaise, note.trim(), nowIso]
   );
+  await recordLog('Tiffin', `Added extra ${tiffinType} tiffin`);
   if (typeof res.changes?.lastId === 'number') {
     return res.changes.lastId;
   }
@@ -904,6 +1181,102 @@ export async function addExtraTiffin(
 export async function deleteTiffinLog(id: number): Promise<void> {
   const db = await getDb();
   await db.run('DELETE FROM tiffin_logs WHERE id = ?', [id]);
+  await recordLog('Tiffin', 'Removed extra tiffin');
+}
+
+// Load saved quick-add expense templates joined with category info
+export async function getExpenseTemplates(): Promise<ExpenseTemplate[]> {
+  const db = await getDb();
+  const result = await db.query(
+    `SELECT t.id, t.label, t.amount, t.category_id, t.created_at,
+            c.name AS category_name, c.color AS category_color
+       FROM expense_templates t
+       JOIN categories c ON c.id = t.category_id
+      ORDER BY t.id DESC`
+  );
+  return (result.values ?? []) as ExpenseTemplate[];
+}
+
+// Save a new quick-add expense template (amount in paise)
+export async function addExpenseTemplate(
+  label: string,
+  amountPaise: number,
+  categoryId: number
+): Promise<number> {
+  const db = await getDb();
+  const res = await db.run(
+    'INSERT INTO expense_templates (label, amount, category_id, created_at) VALUES (?, ?, ?, ?)',
+    [label.trim(), amountPaise, categoryId, new Date().toISOString()]
+  );
+  if (typeof res.changes?.lastId === 'number') {
+    return res.changes.lastId;
+  }
+  const fallback = await db.query('SELECT last_insert_rowid() AS id');
+  return Number((fallback.values?.[0] as { id?: number } | undefined)?.id ?? 0);
+}
+
+// Permanently remove a quick-add expense template
+export async function deleteExpenseTemplate(id: number): Promise<void> {
+  const db = await getDb();
+  await db.run('DELETE FROM expense_templates WHERE id = ?', [id]);
+}
+
+// Load saved monthly advance in paise for a 'YYYY-MM' month, returning 0 if unset
+export async function getTiffinAdvanceForMonth(monthKey: string): Promise<number> {
+  const db = await getDb();
+  const result = await db.query(
+    'SELECT amount_paise FROM tiffin_advances WHERE month = ?',
+    [monthKey]
+  );
+  const row = result.values?.[0] as { amount_paise?: number } | undefined;
+  return row?.amount_paise !== undefined ? Number(row.amount_paise) : 0;
+}
+
+// Save or update the monthly advance paid to the mess provider
+export async function upsertTiffinAdvance(
+  monthKey: string,
+  amountPaise: number
+): Promise<void> {
+  const db = await getDb();
+  await db.run(
+    `INSERT INTO tiffin_advances (month, amount_paise, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(month) DO UPDATE SET amount_paise = excluded.amount_paise, updated_at = excluded.updated_at`,
+    [monthKey, amountPaise, new Date().toISOString()]
+  );
+  await recordLog('Tiffin', 'Saved monthly advance');
+}
+
+// Compute YYYY-MM-DD leave dates (days with 0 tiffins) up to today for current month or full month for past months
+export function getTiffinLeaveDates(
+  monthAnchor: Date,
+  logs: TiffinLogRow[],
+  now: Date = new Date()
+): string[] {
+  const year = monthAnchor.getFullYear();
+  const month = monthAnchor.getMonth();
+  const nowYear = now.getFullYear();
+  const nowMonth = now.getMonth();
+
+  if (year > nowYear || (year === nowYear && month > nowMonth)) {
+    return [];
+  }
+
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cutoffDay =
+    year === nowYear && month === nowMonth ? now.getDate() : daysInMonth;
+
+  const activeDates = new Set(logs.map((row) => row.date));
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const leaves: string[] = [];
+
+  for (let day = 1; day <= cutoffDay; day += 1) {
+    const dateKey = `${monthPrefix}-${String(day).padStart(2, '0')}`;
+    if (!activeDates.has(dateKey)) {
+      leaves.push(dateKey);
+    }
+  }
+  return leaves;
 }
 
 // Aggregate counts and total cost in paise across a list of tiffin logs
@@ -948,23 +1321,30 @@ export function summarizeTiffinLogs(logs: TiffinLogRow[]): TiffinMonthSummary {
 // Export all application data, including soft-deleted expenses
 export async function exportAllData(): Promise<BackupPayload> {
   const db = await getDb();
-  const [catRes, expRes, incRes, budRes, shopRes, tiffinRes, notesRes] = await Promise.all([
-    db.query('SELECT id, name, color FROM categories ORDER BY id'),
-    db.query(
-      "SELECT id, amount, note, COALESCE(details, '') AS details, category_id, spent_at, deleted_at FROM expenses ORDER BY id"
-    ),
-    db.query('SELECT id, amount, month, source FROM income ORDER BY id'),
-    db.query('SELECT id, month, category_id, amount FROM budgets ORDER BY id'),
-    db.query(
-      "SELECT id, name, category, priority, expected_purchase_date, COALESCE(notes, '') AS notes, status, completed_at, expense_id, created_at, updated_at FROM shopping_items ORDER BY id"
-    ),
-    db.query(
-      "SELECT id, date, slot, tiffin_type, price_paise, COALESCE(note, '') AS note, created_at FROM tiffin_logs ORDER BY id"
-    ),
-    db.query(
-      'SELECT id, title, content, created_at, updated_at FROM notes ORDER BY id'
-    ),
-  ]);
+  const [catRes, expRes, incRes, budRes, shopRes, tiffinRes, tiffinAdvRes, notesRes, tplRes] =
+    await Promise.all([
+      db.query('SELECT id, name, color, parent_id FROM categories ORDER BY id'),
+      db.query(
+        "SELECT id, amount, note, COALESCE(details, '') AS details, category_id, spent_at, deleted_at FROM expenses ORDER BY id"
+      ),
+      db.query('SELECT id, amount, month, source FROM income ORDER BY id'),
+      db.query('SELECT id, month, category_id, amount FROM budgets ORDER BY id'),
+      db.query(
+        "SELECT id, name, category, priority, expected_purchase_date, COALESCE(notes, '') AS notes, status, completed_at, expense_id, created_at, updated_at FROM shopping_items ORDER BY id"
+      ),
+      db.query(
+        "SELECT id, date, slot, tiffin_type, price_paise, COALESCE(note, '') AS note, created_at FROM tiffin_logs ORDER BY id"
+      ),
+      db.query(
+        'SELECT month, amount_paise, updated_at FROM tiffin_advances ORDER BY month'
+      ),
+      db.query(
+        'SELECT id, title, content, created_at, updated_at FROM notes ORDER BY id'
+      ),
+      db.query(
+        'SELECT id, label, amount, category_id, created_at FROM expense_templates ORDER BY id'
+      ),
+    ]);
 
   return {
     app: 'expense-tracker',
@@ -976,7 +1356,9 @@ export async function exportAllData(): Promise<BackupPayload> {
     budgets: (budRes.values ?? []) as BudgetRow[],
     shopping_items: (shopRes.values ?? []) as ShoppingItem[],
     tiffin_logs: (tiffinRes.values ?? []) as TiffinLogRow[],
+    tiffin_advances: (tiffinAdvRes.values ?? []) as TiffinAdvanceRow[],
     notes: (notesRes.values ?? []) as NoteEntry[],
+    expense_templates: (tplRes.values ?? []) as RawExpenseTemplateRow[],
   };
 }
 
@@ -995,13 +1377,17 @@ export async function importBackupData(
   const backupBudgets = backup.budgets ?? [];
   const backupShopping = backup.shopping_items ?? [];
   const backupTiffin = backup.tiffin_logs ?? [];
+  const backupTiffinAdvances = backup.tiffin_advances ?? [];
   const backupNotes = backup.notes ?? [];
+  const backupTemplates = backup.expense_templates ?? [];
 
   // All writes pass transaction=false so they run inside this outer transaction
   await db.beginTransaction();
   try {
     if (mode === 'replace') {
+      await db.run('DELETE FROM expense_templates', [], false);
       await db.run('DELETE FROM notes', [], false);
+      await db.run('DELETE FROM tiffin_advances', [], false);
       await db.run('DELETE FROM tiffin_logs', [], false);
       await db.run('DELETE FROM shopping_items', [], false);
       await db.run('DELETE FROM expenses', [], false);
@@ -1009,10 +1395,16 @@ export async function importBackupData(
       await db.run('DELETE FROM income', [], false);
       await db.run('DELETE FROM categories', [], false);
 
-      for (const c of backup.categories) {
+      // Insert main categories before subcategories to satisfy parent_id foreign keys
+      const sortedCats = [...backup.categories].sort((a, b) => {
+        const aIsSub = a.parent_id != null ? 1 : 0;
+        const bIsSub = b.parent_id != null ? 1 : 0;
+        return aIsSub - bIsSub;
+      });
+      for (const c of sortedCats) {
         await db.run(
-          'INSERT INTO categories (id, name, color) VALUES (?, ?, ?)',
-          [c.id, c.name.trim(), c.color.trim()],
+          'INSERT INTO categories (id, name, color, parent_id) VALUES (?, ?, ?, ?)',
+          [c.id, c.name.trim(), c.color.trim(), c.parent_id ?? null],
           false
         );
       }
@@ -1074,6 +1466,15 @@ export async function importBackupData(
         );
       }
 
+      for (const adv of backupTiffinAdvances) {
+        await db.run(
+          `INSERT INTO tiffin_advances (month, amount_paise, updated_at)
+           VALUES (?, ?, ?)`,
+          [adv.month, adv.amount_paise, adv.updated_at],
+          false
+        );
+      }
+
       for (const note of backupNotes) {
         await db.run(
           'INSERT INTO notes (title, content, created_at, updated_at) VALUES (?, ?, ?, ?)',
@@ -1081,6 +1482,14 @@ export async function importBackupData(
           false
         );
         notesImported += 1;
+      }
+
+      for (const tpl of backupTemplates) {
+        await db.run(
+          'INSERT INTO expense_templates (label, amount, category_id, created_at) VALUES (?, ?, ?, ?)',
+          [tpl.label, tpl.amount, tpl.category_id, tpl.created_at],
+          false
+        );
       }
     } else {
       // Merge mode: map backup categories by name, inserting any missing categories
@@ -1094,16 +1503,23 @@ export async function importBackupData(
       }
 
       const backupCatToLocalId = new Map<number, number>();
-      for (const c of backup.categories) {
+      const sortedMergeCats = [...backup.categories].sort((a, b) => {
+        const aIsSub = a.parent_id != null ? 1 : 0;
+        const bIsSub = b.parent_id != null ? 1 : 0;
+        return aIsSub - bIsSub;
+      });
+      for (const c of sortedMergeCats) {
         const cleanName = c.name.trim();
         const key = cleanName.toLowerCase();
         const existingId = nameToId.get(key);
         if (existingId !== undefined) {
           backupCatToLocalId.set(c.id, existingId);
         } else {
+          const localParentId =
+            c.parent_id != null ? (backupCatToLocalId.get(c.parent_id) ?? null) : null;
           const res = await db.run(
-            'INSERT INTO categories (name, color) VALUES (?, ?)',
-            [cleanName, c.color.trim()],
+            'INSERT INTO categories (name, color, parent_id) VALUES (?, ?, ?)',
+            [cleanName, c.color.trim(), localParentId],
             false
           );
           let newId = res.changes?.lastId;
@@ -1271,6 +1687,23 @@ export async function importBackupData(
         existingTiffinKeys.add(sig);
       }
 
+      // Merge monthly tiffin advances without overwriting months already recorded locally
+      const existingAdvRes = await db.query('SELECT month FROM tiffin_advances');
+      const existingAdvMonths = new Set<string>(
+        ((existingAdvRes.values ?? []) as { month: string }[]).map((r) => r.month)
+      );
+
+      for (const adv of backupTiffinAdvances) {
+        if (existingAdvMonths.has(adv.month)) continue;
+        await db.run(
+          `INSERT INTO tiffin_advances (month, amount_paise, updated_at)
+           VALUES (?, ?, ?)`,
+          [adv.month, adv.amount_paise, adv.updated_at],
+          false
+        );
+        existingAdvMonths.add(adv.month);
+      }
+
       // Merge notes by their title, content, and original creation timestamp
       const existingNotesRes = await db.query(
         'SELECT title, content, created_at FROM notes'
@@ -1297,9 +1730,41 @@ export async function importBackupData(
         existingNoteKeys.add(sig);
         notesImported += 1;
       }
+
+      // Merge quick-add expense templates matched by label, amount, and category
+      const existingTplRes = await db.query(
+        'SELECT label, amount, category_id FROM expense_templates'
+      );
+      const existingTplKeys = new Set<string>();
+      for (const row of (existingTplRes.values ?? []) as {
+        label: string;
+        amount: number;
+        category_id: number;
+      }[]) {
+        existingTplKeys.add(
+          JSON.stringify([row.label, row.amount, row.category_id])
+        );
+      }
+
+      for (const tpl of backupTemplates) {
+        const localCategoryId = backupCatToLocalId.get(tpl.category_id);
+        if (localCategoryId === undefined) continue;
+        const sig = JSON.stringify([tpl.label, tpl.amount, localCategoryId]);
+        if (existingTplKeys.has(sig)) continue;
+        await db.run(
+          'INSERT INTO expense_templates (label, amount, category_id, created_at) VALUES (?, ?, ?, ?)',
+          [tpl.label, tpl.amount, localCategoryId, tpl.created_at],
+          false
+        );
+        existingTplKeys.add(sig);
+      }
     }
 
     await db.commitTransaction();
+    await recordLog(
+      'Backup',
+      mode === 'replace' ? 'Replaced data from backup' : 'Merged backup'
+    );
     return {
       expensesImported,
       expensesSkipped,

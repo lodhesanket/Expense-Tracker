@@ -10,7 +10,7 @@ import {
   HistoryIcon,
   HomeIcon,
   PlusCircleIcon,
-  ReportsIcon,
+  UtensilsIcon,
 } from './components/Icons';
 import SideDrawer, { type AppRoute } from './components/SideDrawer';
 import SettingsSheet from './components/SettingsSheet';
@@ -63,6 +63,7 @@ export default function App() {
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [budgetsUnlocked, setBudgetsUnlocked] = useState(false);
 
   // Shared anchors across Home, History, and Reports
   const [monthAnchor, setMonthAnchor] = useState<Date>(currentMonthAnchor);
@@ -84,6 +85,17 @@ export default function App() {
   function bumpDataVersion() {
     setDataVersion((v) => v + 1);
   }
+
+  // Auto-lock monthly budgets whenever the app moves to the background
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        setBudgetsUnlocked(false);
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
 
   // Enforce protected routes on mount and whenever hash changes
   useEffect(() => {
@@ -219,7 +231,7 @@ export default function App() {
   }
 
   const activeBottomTab =
-    route === 'shopping' || route === 'tiffin' || route === 'notes' ? 'home' : route;
+    route === 'shopping' || route === 'reports' || route === 'notes' ? 'home' : route;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -228,6 +240,9 @@ export default function App() {
           <Home
             monthAnchor={monthAnchor}
             dataVersion={dataVersion}
+            budgetsUnlocked={budgetsUnlocked}
+            onUnlockBudgets={() => setBudgetsUnlocked(true)}
+            onLockBudgets={() => setBudgetsUnlocked(false)}
             onMonthChange={setMonthAnchor}
             onDataChanged={bumpDataVersion}
             onAddExpense={() => navigateTo('add')}
@@ -282,6 +297,9 @@ export default function App() {
             monthAnchor={monthAnchor}
             yearAnchor={yearAnchor}
             dataVersion={dataVersion}
+            budgetsUnlocked={budgetsUnlocked}
+            onUnlockBudgets={() => setBudgetsUnlocked(true)}
+            onLockBudgets={() => setBudgetsUnlocked(false)}
             onSubTabChange={setReportsSubTab}
             onMonthChange={setMonthAnchor}
             onYearChange={setYearAnchor}
@@ -350,7 +368,7 @@ export default function App() {
             { id: 'home', label: 'Home', Icon: HomeIcon },
             { id: 'add', label: 'Add', Icon: PlusCircleIcon },
             { id: 'history', label: 'History', Icon: HistoryIcon },
-            { id: 'reports', label: 'Reports', Icon: ReportsIcon },
+            { id: 'tiffin', label: 'Tiffin', Icon: UtensilsIcon },
           ] as const
         ).map(({ id, label, Icon }) => {
           const active = activeBottomTab === id;

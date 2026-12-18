@@ -11,6 +11,7 @@ import {
   formatRupees,
   getCategoryAccent,
 } from '../db/ranges';
+import { CategoryIcon } from './Icons';
 
 interface DonutChartProps {
   items: CategorySpend[];
@@ -92,19 +93,42 @@ export function DonutChart({
 
       <div className="donut-legend">
         {segments.map((seg) => (
-          <div className="legend-row" key={seg.item.category_id}>
-            <div className="legend-left">
-              <span
-                className="legend-dot"
-                style={{ backgroundColor: seg.color }}
-                aria-hidden="true"
+          <div className="legend-bar-item" key={seg.item.category_id}>
+            <div className="legend-row">
+              <div className="legend-left">
+                <span
+                  className="legend-cat-badge"
+                  style={{ backgroundColor: `${seg.color}1A`, color: seg.color }}
+                  aria-hidden="true"
+                >
+                  <CategoryIcon name={seg.item.category_name} size={14} />
+                </span>
+                <span className="legend-name">{seg.item.category_name}</span>
+              </div>
+              <div className="legend-right">
+                <strong className="legend-amount">{formatRupees(seg.item.total)}</strong>
+                <span className="legend-pct-pill">{seg.percent}%</span>
+              </div>
+            </div>
+            <div className="legend-bar-track" aria-hidden="true">
+              <div
+                className="legend-bar-fill"
+                style={{
+                  width: `${Math.max(4, seg.percent)}%`,
+                  backgroundColor: seg.color,
+                }}
               />
-              <span className="legend-name">{seg.item.category_name}</span>
             </div>
-            <div className="legend-right">
-              <strong className="legend-amount">{formatRupees(seg.item.total)}</strong>
-              <span className="legend-pct">{seg.percent}%</span>
-            </div>
+            {seg.item.subcategories && seg.item.subcategories.length > 0 && (
+              <div className="legend-sub-list">
+                {seg.item.subcategories.map((sub) => (
+                  <div className="legend-sub-row" key={sub.category_id}>
+                    <span>{sub.category_name}</span>
+                    <span className="tabular">{formatRupees(sub.total)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ))}
       </div>

@@ -2,12 +2,16 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import './index.css';
+import { initTheme } from './theme/themeService';
 
 // Bundle the Inter font inside the app so it works offline
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
 import '@fontsource/inter/700.css';
+
+initTheme();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

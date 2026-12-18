@@ -3,10 +3,12 @@ import { format } from 'date-fns';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DonutChart } from '../components/Charts';
+import BudgetUnlockModal from '../components/BudgetUnlockModal';
 import {
   CategoryIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  LockIcon,
   MoonIcon,
   SunIcon,
   UtensilsIcon,
@@ -49,6 +51,9 @@ import {
 interface HomeProps {
   monthAnchor: Date;
   dataVersion: number;
+  budgetsUnlocked: boolean;
+  onUnlockBudgets: () => void;
+  onLockBudgets: () => void;
   onMonthChange: (nextAnchor: Date) => void;
   onDataChanged: () => void;
   onAddExpense: () => void;
@@ -69,6 +74,9 @@ function formatTime(iso: string): string {
 export default function Home({
   monthAnchor,
   dataVersion,
+  budgetsUnlocked,
+  onUnlockBudgets,
+  onLockBudgets,
   onMonthChange,
   onDataChanged,
   onAddExpense,
@@ -98,6 +106,7 @@ export default function Home({
   // Modal & sheet state
   const [selectedTx, setSelectedTx] = useState<Expense | null>(null);
   const [showBudgetSheet, setShowBudgetSheet] = useState(false);
+  const [showUnlockModal, setShowUnlockModal] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState('');
   const [budgetError, setBudgetError] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
@@ -343,66 +352,99 @@ export default function Home({
         <div className="home-grid">
           {/* Monthly Budget Card */}
           <section className="budget-card" aria-label="Monthly budget summary">
-            <div className="budget-card-head">
-              <div>
-                <p className="budget-eyebrow">
-                  {hasBudget ? 'Monthly Budget' : `Spent in ${monthLabel}`}
-                </p>
-                <p className="budget-main-amount">
-                  {hasBudget ? formatRupees(monthlyBudget) : formatRupees(monthSpent)}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="budget-edit-btn"
-                onClick={openBudgetEditor}
-              >
-                {hasBudget ? 'Edit Budget' : 'Set Budget'}
-              </button>
-            </div>
-
-            {hasBudget ? (
+            {!budgetsUnlocked ? (
               <>
-                <div className="budget-stats-row">
-                  <div className="budget-stat">
-                    <span className="budget-stat-label">Spent</span>
-                    <span className="budget-stat-value">{formatRupees(monthSpent)}</span>
+                <div className="budget-card-head">
+                  <div>
+                    <p className="budget-eyebrow">Monthly Budget ({monthLabel})</p>
+                    <p className="budget-main-amount">Locked</p>
                   </div>
-                  <div className="budget-stat">
-                    <span className="budget-stat-label">Remaining</span>
-                    <span className="budget-stat-value">{formatRupees(remaining)}</span>
-                  </div>
-                  <div className="budget-stat">
-                    <span className="budget-stat-label">Used</span>
-                    <span className="budget-stat-value">{usagePct}%</span>
-                  </div>
+                  <button
+                    type="button"
+                    className="budget-edit-btn"
+                    onClick={() => setShowUnlockModal(true)}
+                  >
+                    Unlock
+                  </button>
                 </div>
-
-                <div className="budget-progress-track" aria-hidden="true">
-                  <motion.div
-                    className={`budget-progress-fill ${budgetStateClass}`}
-                    initial={prefersReduced ? false : { scaleX: 0 }}
-                    animate={{ scaleX: 1 }}
-                    transition={{ duration: 0.3 }}
-                    style={{ width: `${progressWidth}%` }}
-                  />
-                </div>
-
-                {usagePct > 100 && (
-                  <span className="budget-warning-pill">
-                    Over budget by {formatRupees(monthSpent - monthlyBudget)}
-                  </span>
-                )}
-                {usagePct >= 80 && usagePct <= 100 && (
-                  <span className="budget-warning-pill">
-                    Approaching monthly limit ({usagePct}% used)
-                  </span>
-                )}
+                <p className="budget-eyebrow">
+                  Approve with fingerprint or your 4-digit PIN to view monthly budgets and remaining balance.
+                </p>
               </>
             ) : (
-              <p className="budget-eyebrow">
-                Set a monthly budget to track remaining balance and daily pace.
-              </p>
+              <>
+                <div className="budget-card-head">
+                  <div>
+                    <p className="budget-eyebrow">
+                      {hasBudget ? 'Monthly Budget' : `Spent in ${monthLabel}`}
+                    </p>
+                    <p className="budget-main-amount">
+                      {hasBudget ? formatRupees(monthlyBudget) : formatRupees(monthSpent)}
+                    </p>
+                  </div>
+                  <div className="header-actions">
+                    <button
+                      type="button"
+                      className="budget-edit-btn"
+                      aria-label="Lock budgets"
+                      onClick={onLockBudgets}
+                    >
+                      <LockIcon size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="budget-edit-btn"
+                      onClick={openBudgetEditor}
+                    >
+                      {hasBudget ? 'Edit Budget' : 'Set Budget'}
+                    </button>
+                  </div>
+                </div>
+
+                {hasBudget ? (
+                  <>
+                    <div className="budget-stats-row">
+                      <div className="budget-stat">
+                        <span className="budget-stat-label">Spent</span>
+                        <span className="budget-stat-value">{formatRupees(monthSpent)}</span>
+                      </div>
+                      <div className="budget-stat">
+                        <span className="budget-stat-label">Remaining</span>
+                        <span className="budget-stat-value">{formatRupees(remaining)}</span>
+                      </div>
+                      <div className="budget-stat">
+                        <span className="budget-stat-label">Used</span>
+                        <span className="budget-stat-value">{usagePct}%</span>
+                      </div>
+                    </div>
+
+                    <div className="budget-progress-track" aria-hidden="true">
+                      <motion.div
+                        className={`budget-progress-fill ${budgetStateClass}`}
+                        initial={prefersReduced ? false : { scaleX: 0 }}
+                        animate={{ scaleX: 1 }}
+                        transition={{ duration: 0.3 }}
+                        style={{ width: `${progressWidth}%` }}
+                      />
+                    </div>
+
+                    {usagePct > 100 && (
+                      <span className="budget-warning-pill">
+                        Over budget by {formatRupees(monthSpent - monthlyBudget)}
+                      </span>
+                    )}
+                    {usagePct >= 80 && usagePct <= 100 && (
+                      <span className="budget-warning-pill">
+                        Approaching monthly limit ({usagePct}% used)
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <p className="budget-eyebrow">
+                    Set a monthly budget to track remaining balance and daily pace.
+                  </p>
+                )}
+              </>
             )}
           </section>
 
@@ -734,6 +776,17 @@ export default function Home({
         }}
         onConfirmDelete={handleDeleteTx}
       />
+
+      {/* Budget Unlock Approval Modal */}
+      {showUnlockModal && (
+        <BudgetUnlockModal
+          onClose={() => setShowUnlockModal(false)}
+          onUnlocked={() => {
+            setShowUnlockModal(false);
+            onUnlockBudgets();
+          }}
+        />
+      )}
 
       {/* Undo Snackbar */}
       <AnimatePresence>

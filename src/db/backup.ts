@@ -9,10 +9,12 @@ import {
   type IncomeRow,
   type NoteEntry,
   type RawExpenseRow,
+  type RawExpenseTemplateRow,
   type ShoppingCategory,
   type ShoppingItem,
   type ShoppingPriority,
   type ShoppingStatus,
+  type TiffinAdvanceRow,
   type TiffinLogRow,
   type TiffinSlot,
   type TiffinType,
@@ -70,11 +72,21 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
     ) {
       throw new Error(`Invalid category entry at index ${i}.`);
     }
+    const parentId =
+      item.parent_id === undefined || item.parent_id === null
+        ? null
+        : typeof item.parent_id === 'number' && Number.isInteger(item.parent_id)
+          ? item.parent_id
+          : undefined;
+    if (parentId === undefined) {
+      throw new Error(`Invalid parent_id in category entry at index ${i}.`);
+    }
     categoryIds.add(item.id);
     categories.push({
       id: item.id,
       name: item.name,
       color: item.color,
+      parent_id: parentId,
     });
   }
 
@@ -310,6 +322,32 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
     }
   }
 
+  const tiffinAdvances: TiffinAdvanceRow[] = [];
+  if (parsed.tiffin_advances !== undefined) {
+    if (!Array.isArray(parsed.tiffin_advances)) {
+      throw new Error('Backup file has invalid tiffin_advances field.');
+    }
+    for (let i = 0; i < parsed.tiffin_advances.length; i += 1) {
+      const item = parsed.tiffin_advances[i];
+      if (
+        !isRecord(item) ||
+        typeof item.month !== 'string' ||
+        !/^\d{4}-\d{2}$/.test(item.month) ||
+        typeof item.amount_paise !== 'number' ||
+        !Number.isInteger(item.amount_paise) ||
+        item.amount_paise < 0 ||
+        typeof item.updated_at !== 'string'
+      ) {
+        throw new Error(`Invalid tiffin advance entry at index ${i}.`);
+      }
+      tiffinAdvances.push({
+        month: item.month,
+        amount_paise: item.amount_paise,
+        updated_at: item.updated_at,
+      });
+    }
+  }
+
   return {
     app: 'expense-tracker',
     version: 1,
@@ -320,8 +358,47 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
     budgets,
     shopping_items: shoppingItems,
     tiffin_logs: tiffinLogs,
+    tiffin_advances: tiffinAdvances,
     notes,
+    expense_templates: parseExpenseTemplates(parsed.expense_templates, categoryIds),
   };
+}
+
+// Validate optional quick-add expense templates in backup
+function parseExpenseTemplates(
+  raw: unknown,
+  categoryIds: Set<number>
+): RawExpenseTemplateRow[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    throw new Error('Backup file has invalid expense_templates field.');
+  }
+  const templates: RawExpenseTemplateRow[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (
+      !isRecord(item) ||
+      typeof item.label !== 'string' ||
+      item.label.trim().length === 0 ||
+      typeof item.amount !== 'number' ||
+      !Number.isInteger(item.amount) ||
+      item.amount <= 0 ||
+      typeof item.category_id !== 'number' ||
+      !Number.isInteger(item.category_id) ||
+      !categoryIds.has(item.category_id) ||
+      typeof item.created_at !== 'string'
+    ) {
+      throw new Error(`Invalid expense template at index ${i}.`);
+    }
+    templates.push({
+      id: typeof item.id === 'number' && Number.isInteger(item.id) ? item.id : i + 1,
+      label: item.label,
+      amount: item.amount,
+      category_id: item.category_id,
+      created_at: item.created_at,
+    });
+  }
+  return templates;
 }
 
 // Read a picked File object as UTF-8 text using FileReader

@@ -2,16 +2,52 @@
 import { type ChangeEvent, type FormEvent, useRef, useState } from 'react';
 import { updatePassword } from '../auth/authService';
 import {
+  hasBudgetPin,
+  setBudgetPin,
+  updateBudgetPin,
+} from '../auth/budgetLock';
+import {
   exportBackupAndEmail,
   parseAndValidateBackup,
   readBackupFile,
 } from '../db/backup';
 import {
+  type ActivityLogRow,
   type BackupPayload,
+  type Category,
   type ImportMode,
+  addActivityLog,
+  addCategory,
+  clearActivityLogs,
+  deleteCategory,
+  getActivityLogs,
+  getCategories,
   importBackupData,
+  updateCategory,
 } from '../db/queries';
-import { XIcon } from './Icons';
+import { getCategoryAccent } from '../db/ranges';
+import {
+  APP_THEMES,
+  type AppThemeId,
+  getSavedTheme,
+  setAppTheme,
+} from '../theme/themeService';
+import { CheckIcon, EditIcon, TrashIcon, XIcon } from './Icons';
+
+const CATEGORY_COLOR_SWATCHES = [
+  '#7138C5',
+  '#8C2F4B',
+  '#C2410C',
+  '#1D4ED8',
+  '#0284C7',
+  '#0D9488',
+  '#269B70',
+  '#65A30D',
+  '#EC4899',
+  '#D97706',
+  '#E11D48',
+  '#6B7280',
+];
 
 interface SettingsSheetProps {
   open: boolean;
@@ -35,7 +71,7 @@ function formatBackupDate(iso: string): string {
   });
 }
 
-// Settings sheet for backup, import, and password management
+// Settings sheet for backup, import, categories, password, and Budget PIN management
 export default function SettingsSheet({
   open,
   username,
@@ -55,6 +91,29 @@ export default function SettingsSheet({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
+  // Budget PIN section state
+  const [showPinForm, setShowPinForm] = useState(false);
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+
+  // Custom categories manager state
+  const [showCategories, setShowCategories] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [editingCat, setEditingCat] = useState<Category | null>(null);
+  const [catNameDraft, setCatNameDraft] = useState('');
+  const [catColorDraft, setCatColorDraft] = useState(CATEGORY_COLOR_SWATCHES[0]);
+  const [catParentDraft, setCatParentDraft] = useState<number | null>(null);
+
+  // Activity logs viewer state
+  const [showLogs, setShowLogs] = useState(false);
+  const [logs, setLogs] = useState<ActivityLogRow[]>([]);
+
+  // Active color theme state
+  const [showThemePicker, setShowThemePicker] = useState(false);
+  const [activeTheme, setActiveTheme] = useState<AppThemeId>(() => getSavedTheme());
+  const currentThemeOption =
+    APP_THEMES.find((t) => t.id === activeTheme) ?? APP_THEMES[0];
+
   if (!open) return null;
 
   async function handleEmailExport(event: FormEvent<HTMLFormElement>) {
@@ -70,17 +129,18 @@ export default function SettingsSheet({
     setError('');
 
     try {
-      const result = await exportBackupAndEmail(recipient);
+      const res = await exportBackupAndEmail(recipient);
       setShowEmailForm(false);
-      if (result.status === 'sent') {
-        setMessage(`Backup email sent to ${recipient}.`);
-      } else if (result.status === 'saved') {
-        setMessage(`Backup email draft saved for ${recipient}.`);
-      } else if (result.status === 'canceled') {
-        setError(`Email was canceled. The backup file ${result.fileName} remains in the app cache.`);
+      setRecipientEmail('');
+      if (res.status === 'sent') {
+        setMessage(
+          `Emailed ${res.expenseCount} expenses and ${res.incomeCount} income entries (${res.fileName}).`
+        );
+      } else if (res.status === 'canceled') {
+        setError('Backup file was saved to cache, but sending the email was canceled.');
       } else {
         setMessage(
-          `Email composer closed for ${recipient}. Check your mail app to confirm whether it was sent.`
+          `Prepared ${res.fileName} with ${res.expenseCount} expenses and ${res.incomeCount} income entries in your email app.`
         );
       }
     } catch (e) {
@@ -147,12 +207,138 @@ export default function SettingsSheet({
     setError('');
     try {
       await updatePassword(currentPassword, newPassword);
+      await addActivityLog('Settings', 'Updated password');
       setCurrentPassword('');
       setNewPassword('');
       setShowPasswordForm(false);
       setMessage('Password updated.');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBudgetPinSave() {
+    setBusy(true);
+    setMessage('');
+    setError('');
+    try {
+      if (hasBudgetPin()) {
+        await updateBudgetPin(currentPin, newPin);
+      } else {
+        await setBudgetPin(newPin);
+      }
+      await addActivityLog('Settings', 'Updated Budget PIN');
+      setCurrentPin('');
+      setNewPin('');
+      setShowPinForm(false);
+      setMessage('Budget PIN updated.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openCategoriesManager() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const list = await getCategories();
+      setCategories(list);
+      setEditingCat(null);
+      setCatNameDraft('');
+      setCatColorDraft(CATEGORY_COLOR_SWATCHES[0]);
+      setCatParentDraft(null);
+      setShowCategories(true);
+    } catch (e) {
+      setError('Could not load categories: ' + String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveCategory() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      if (editingCat) {
+        await updateCategory(
+          editingCat.id,
+          catNameDraft,
+          catColorDraft,
+          catParentDraft
+        );
+        setMessage('Category updated.');
+      } else {
+        await addCategory(catNameDraft, catColorDraft, catParentDraft);
+        setMessage('Category added.');
+      }
+      const list = await getCategories();
+      setCategories(list);
+      setEditingCat(null);
+      setCatNameDraft('');
+      setCatColorDraft(CATEGORY_COLOR_SWATCHES[0]);
+      setCatParentDraft(null);
+      onDataChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteCategory(cat: Category) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await deleteCategory(cat.id);
+      const list = await getCategories();
+      setCategories(list);
+      if (editingCat?.id === cat.id) {
+        setEditingCat(null);
+        setCatNameDraft('');
+      }
+      setMessage(`Deleted "${cat.name}".`);
+      onDataChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openActivityLogs() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const list = await getActivityLogs(100);
+      setLogs(list);
+      setShowLogs(true);
+    } catch (e) {
+      setError('Could not load activity logs: ' + String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearLogs() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await clearActivityLogs();
+      setLogs([]);
+      setMessage('Activity logs cleared.');
+    } catch (e) {
+      setError('Could not clear logs: ' + String(e));
     } finally {
       setBusy(false);
     }
@@ -299,8 +485,343 @@ export default function SettingsSheet({
               </button>
             </div>
           </div>
+        ) : showPinForm ? (
+          <div className="confirm-box">
+            <p className="confirm-title">
+              {hasBudgetPin() ? 'Change Budget PIN' : 'Set Budget PIN'}
+            </p>
+            {hasBudgetPin() && (
+              <label className="field">
+                Current 4-Digit PIN
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  autoComplete="off"
+                  value={currentPin}
+                  onChange={(e) =>
+                    setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                  }
+                />
+              </label>
+            )}
+            <label className="field">
+              New 4-Digit PIN
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                autoComplete="off"
+                value={newPin}
+                onChange={(e) =>
+                  setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                }
+              />
+            </label>
+            <div className="sheet-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={handleBudgetPinSave}
+                disabled={busy}
+              >
+                Save Budget PIN
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setShowPinForm(false);
+                  setError('');
+                }}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : showCategories ? (
+          <div className="form-stack">
+            <div className="confirm-box">
+              <p className="confirm-title">
+                {editingCat ? `Edit "${editingCat.name}"` : 'Add Custom Category'}
+              </p>
+              <label className="field">
+                Category Name
+                <input
+                  type="text"
+                  placeholder="Breakfast, Lunch, Mess, Fuel..."
+                  value={catNameDraft}
+                  onChange={(e) => setCatNameDraft(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
+                Under Main Category (optional)
+                <select
+                  className="field-select"
+                  value={catParentDraft ?? ''}
+                  onChange={(e) =>
+                    setCatParentDraft(e.target.value ? Number(e.target.value) : null)
+                  }
+                >
+                  <option value="">None (Main Category)</option>
+                  {categories
+                    .filter(
+                      (c) =>
+                        (c.parent_id === null || c.parent_id === undefined) &&
+                        c.id !== editingCat?.id
+                    )
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+
+              <div className="field">
+                <span className="muted">Color</span>
+                <div className="chips">
+                  {CATEGORY_COLOR_SWATCHES.map((swatch) => (
+                    <button
+                      key={swatch}
+                      type="button"
+                      aria-label={`Select color ${swatch}`}
+                      onClick={() => setCatColorDraft(swatch)}
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: '50%',
+                        border:
+                          catColorDraft === swatch
+                            ? '3px solid var(--ink)'
+                            : '2px solid #fff',
+                        backgroundColor: swatch,
+                        cursor: 'pointer',
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="sheet-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={handleSaveCategory}
+                  disabled={busy}
+                >
+                  {editingCat ? 'Update Category' : 'Add Category'}
+                </button>
+                {editingCat && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setEditingCat(null);
+                      setCatNameDraft('');
+                      setCatColorDraft(CATEGORY_COLOR_SWATCHES[0]);
+                      setCatParentDraft(null);
+                    }}
+                    disabled={busy}
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="tx-list">
+              {categories.map((cat) => {
+                const accent = getCategoryAccent(cat.name, cat.color);
+                const parentCat =
+                  cat.parent_id != null
+                    ? categories.find((p) => p.id === cat.parent_id)
+                    : undefined;
+                return (
+                  <div className="tx-row" key={cat.id}>
+                    <div className="tx-left">
+                      <span
+                        className="legend-dot"
+                        style={{ backgroundColor: accent, width: 14, height: 14 }}
+                      />
+                      <div className="tx-text">
+                        <span className="tx-note">{cat.name}</span>
+                        {parentCat && (
+                          <span className="tx-meta">Under {parentCat.name}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="shopping-actions">
+                      <button
+                        type="button"
+                        className="icon-btn-sm"
+                        aria-label={`Edit ${cat.name}`}
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingCat(cat);
+                          setCatNameDraft(cat.name);
+                          setCatColorDraft(accent);
+                          setCatParentDraft(cat.parent_id ?? null);
+                          setError('');
+                        }}
+                      >
+                        <EditIcon size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn-sm danger-icon"
+                        aria-label={`Delete ${cat.name}`}
+                        disabled={busy}
+                        onClick={() => handleDeleteCategory(cat)}
+                      >
+                        <TrashIcon size={15} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setShowCategories(false);
+                setError('');
+                setMessage('');
+              }}
+              disabled={busy}
+            >
+              Back to Settings
+            </button>
+          </div>
+        ) : showLogs ? (
+          <div className="form-stack">
+            <div className="card-head">
+              <p className="confirm-title">Activity Logs</p>
+              {logs.length > 0 && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  style={{ color: 'var(--expense)' }}
+                  onClick={handleClearLogs}
+                  disabled={busy}
+                >
+                  Clear All
+                </button>
+              )}
+            </div>
+
+            {logs.length === 0 ? (
+              <p className="muted">No saved activity logs yet.</p>
+            ) : (
+              <div className="tx-list">
+                {logs.map((entry) => (
+                  <div className="tx-row" key={entry.id}>
+                    <div className="tx-text">
+                      <span className="tx-note">{entry.section}</span>
+                      <span className="tx-meta">{entry.action}</span>
+                    </div>
+                    <span className="tx-meta tabular">
+                      {formatBackupDate(entry.created_at)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setShowLogs(false);
+                setError('');
+                setMessage('');
+              }}
+              disabled={busy}
+            >
+              Back to Settings
+            </button>
+          </div>
+        ) : showThemePicker ? (
+          <div className="form-stack">
+            <div className="card-head">
+              <div>
+                <p className="confirm-title">Choose Color Theme</p>
+                <p className="muted">Applies across headers, buttons, and tabs</p>
+              </div>
+            </div>
+
+            <div className="theme-grid" role="radiogroup" aria-label="App color theme">
+              {APP_THEMES.map((theme) => {
+                const selected = activeTheme === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={selected ? 'theme-card on' : 'theme-card'}
+                    onClick={() => {
+                      setAppTheme(theme.id);
+                      setActiveTheme(theme.id);
+                      void addActivityLog('Settings', `Changed theme to ${theme.label}`);
+                    }}
+                  >
+                    <span
+                      className="theme-swatch"
+                      style={{
+                        background: `linear-gradient(135deg, ${theme.primary} 0%, ${theme.dark} 100%)`,
+                      }}
+                      aria-hidden="true"
+                    >
+                      {selected && <CheckIcon size={14} />}
+                    </span>
+                    <span className="theme-card-label">{theme.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setShowThemePicker(false);
+                setError('');
+                setMessage('');
+              }}
+            >
+              Back to Settings
+            </button>
+          </div>
         ) : (
           <div className="sheet-actions">
+            <button
+              type="button"
+              className="secondary theme-entry-btn"
+              onClick={() => {
+                setShowThemePicker(true);
+                setError('');
+                setMessage('');
+              }}
+              disabled={busy}
+            >
+              <span className="theme-entry-left">
+                <span
+                  className="theme-swatch-sm"
+                  style={{
+                    background: `linear-gradient(135deg, ${currentThemeOption.primary} 0%, ${currentThemeOption.dark} 100%)`,
+                  }}
+                  aria-hidden="true"
+                />
+                <span>Color Theme</span>
+              </span>
+              <span className="muted">{currentThemeOption.label}</span>
+            </button>
+
             <button
               type="button"
               className="primary"
@@ -339,6 +860,35 @@ export default function SettingsSheet({
               }}
             >
               Change Password
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={openCategoriesManager}
+              disabled={busy}
+            >
+              Manage Categories
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setCurrentPin('');
+                setNewPin('');
+                setShowPinForm(true);
+                setError('');
+                setMessage('');
+              }}
+            >
+              {hasBudgetPin() ? 'Change Budget PIN' : 'Set Budget PIN'}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={openActivityLogs}
+              disabled={busy}
+            >
+              Activity Logs
             </button>
           </div>
         )}
