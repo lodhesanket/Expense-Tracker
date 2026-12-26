@@ -11,12 +11,15 @@ export interface Category {
   parent_id?: number | null;
 }
 
+export type PaymentMode = 'UPI' | 'Cash' | 'Card';
+
 // Shape of an expense row joined with its category and optional parent category
 export interface Expense {
   id: number;
   amount: number; // in paise
   note: string;
   details: string;
+  payment_mode?: PaymentMode;
   category_id: number;
   spent_at: string; // ISO date and time
   category_name: string;
@@ -80,6 +83,7 @@ export interface RawExpenseRow {
   category_id: number;
   spent_at: string;
   deleted_at: string | null;
+  payment_mode?: PaymentMode;
 }
 
 // Raw income row as stored in SQLite
@@ -195,6 +199,15 @@ export interface ActivityLogRow {
   created_at: string;
 }
 
+export interface TiffinAdvanceEntry {
+  id: number;
+  month: string; // YYYY-MM
+  paid_on: string; // YYYY-MM-DD
+  amount_paise: number;
+  note: string;
+  created_at: string;
+}
+
 // JSON structure written on export and validated on import
 export interface BackupPayload {
   app: 'expense-tracker';
@@ -207,6 +220,7 @@ export interface BackupPayload {
   shopping_items?: ShoppingItem[];
   tiffin_logs?: TiffinLogRow[];
   tiffin_advances?: TiffinAdvanceRow[];
+  tiffin_advance_entries?: TiffinAdvanceEntry[];
   notes?: NoteEntry[];
   expense_templates?: RawExpenseTemplateRow[];
 }
@@ -461,12 +475,13 @@ export async function addExpense(
   note: string,
   categoryId: number,
   spentAt: string,
-  details = ''
+  details = '',
+  paymentMode: PaymentMode = 'UPI'
 ): Promise<number> {
   const db = await getDb();
   const res = await db.run(
-    'INSERT INTO expenses (amount, note, category_id, spent_at, details) VALUES (?, ?, ?, ?, ?)',
-    [amountPaise, note, categoryId, spentAt, details]
+    'INSERT INTO expenses (amount, note, category_id, spent_at, details, payment_mode) VALUES (?, ?, ?, ?, ?, ?)',
+    [amountPaise, note, categoryId, spentAt, details, paymentMode]
   );
   await recordLog('Expenses', 'Added expense');
   if (typeof res.changes?.lastId === 'number') {
@@ -476,25 +491,26 @@ export async function addExpense(
   return Number((fallback.values?.[0] as { id?: number } | undefined)?.id ?? 0);
 }
 
-// Update an existing expense's amount, description, category, timestamp, and optional notes
+// Update an existing expense's amount, description, category, timestamp, notes, and payment mode
 export async function updateExpense(
   id: number,
   amountPaise: number,
   note: string,
   categoryId: number,
   spentAt?: string,
-  details = ''
+  details = '',
+  paymentMode: PaymentMode = 'UPI'
 ): Promise<void> {
   const db = await getDb();
   if (spentAt !== undefined) {
     await db.run(
-      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, spent_at = ?, details = ? WHERE id = ?',
-      [amountPaise, note, categoryId, spentAt, details, id]
+      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, spent_at = ?, details = ?, payment_mode = ? WHERE id = ?',
+      [amountPaise, note, categoryId, spentAt, details, paymentMode, id]
     );
   } else {
     await db.run(
-      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, details = ? WHERE id = ?',
-      [amountPaise, note, categoryId, details, id]
+      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, details = ?, payment_mode = ? WHERE id = ?',
+      [amountPaise, note, categoryId, details, paymentMode, id]
     );
   }
   await recordLog('Expenses', 'Updated expense');
@@ -522,6 +538,7 @@ export async function getRecentExpenses(limit = 10): Promise<Expense[]> {
   const db = await getDb();
   const result = await db.query(
     `SELECT e.id, e.amount, e.note, COALESCE(e.details, '') AS details,
+            COALESCE(e.payment_mode, 'UPI') AS payment_mode,
             e.category_id, e.spent_at,
             c.name AS category_name, c.color AS category_color,
             p.id AS parent_category_id, p.name AS parent_category_name
@@ -545,6 +562,7 @@ export async function getExpensesInRange(
   const { clause, params } = buildRangeFilter(from, to, 'e');
   const result = await db.query(
     `SELECT e.id, e.amount, e.note, COALESCE(e.details, '') AS details,
+            COALESCE(e.payment_mode, 'UPI') AS payment_mode,
             e.category_id, e.spent_at,
             c.name AS category_name, c.color AS category_color,
             p.id AS parent_category_id, p.name AS parent_category_name
@@ -1221,15 +1239,130 @@ export async function deleteExpenseTemplate(id: number): Promise<void> {
   await db.run('DELETE FROM expense_templates WHERE id = ?', [id]);
 }
 
-// Load saved monthly advance in paise for a 'YYYY-MM' month, returning 0 if unset
-export async function getTiffinAdvanceForMonth(monthKey: string): Promise<number> {
+// Load all dated advance payments for a 'YYYY-MM' month, oldest payment first
+export async function getTiffinAdvanceEntriesForMonth(
+  monthKey: string
+): Promise<TiffinAdvanceEntry[]> {
   const db = await getDb();
   const result = await db.query(
+    `SELECT id, month, paid_on, amount_paise, COALESCE(note, '') AS note, created_at
+       FROM tiffin_advance_entries
+      WHERE month = ?
+      ORDER BY paid_on ASC, id ASC`,
+    [monthKey]
+  );
+  return (result.values ?? []) as TiffinAdvanceEntry[];
+}
+
+// Add a dated advance payment for a 'YYYY-MM' month
+export async function addTiffinAdvanceEntry(
+  monthKey: string,
+  paidOn: string,
+  amountPaise: number,
+  note = ''
+): Promise<number> {
+  const db = await getDb();
+  const nowIso = new Date().toISOString();
+  const res = await db.run(
+    `INSERT INTO tiffin_advance_entries (month, paid_on, amount_paise, note, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [monthKey, paidOn, amountPaise, note.trim(), nowIso]
+  );
+  await recordLog('Tiffin', 'Added advance payment');
+  if (typeof res.changes?.lastId === 'number') {
+    return res.changes.lastId;
+  }
+  const fallback = await db.query('SELECT last_insert_rowid() AS id');
+  return Number((fallback.values?.[0] as { id?: number } | undefined)?.id ?? 0);
+}
+
+// Delete a single dated advance payment by ID
+export async function deleteTiffinAdvanceEntry(id: number): Promise<void> {
+  const db = await getDb();
+  await db.run('DELETE FROM tiffin_advance_entries WHERE id = ?', [id]);
+  await recordLog('Tiffin', 'Removed advance payment');
+}
+
+// Total advance in paise for a 'YYYY-MM' month across all dated entries
+export async function getTiffinAdvanceForMonth(monthKey: string): Promise<number> {
+  const db = await getDb();
+  const entriesRes = await db.query(
+    'SELECT COALESCE(SUM(amount_paise), 0) AS total FROM tiffin_advance_entries WHERE month = ?',
+    [monthKey]
+  );
+  const total = Number(
+    (entriesRes.values?.[0] as { total?: number } | undefined)?.total ?? 0
+  );
+  if (total > 0) return total;
+
+  const legacyRes = await db.query(
     'SELECT amount_paise FROM tiffin_advances WHERE month = ?',
     [monthKey]
   );
-  const row = result.values?.[0] as { amount_paise?: number } | undefined;
+  const row = legacyRes.values?.[0] as { amount_paise?: number } | undefined;
   return row?.amount_paise !== undefined ? Number(row.amount_paise) : 0;
+}
+
+// Compute automatic rolling remaining advance carried forward from prior months into monthKey
+export async function getTiffinOpeningCarryForward(
+  monthKey: string
+): Promise<{ carryPaise: number; fromMonthKey: string | null }> {
+  const db = await getDb();
+  const [costRes, advRes] = await Promise.all([
+    db.query(
+      `SELECT SUBSTR(date, 1, 7) AS month, COALESCE(SUM(price_paise), 0) AS total
+         FROM tiffin_logs
+        WHERE SUBSTR(date, 1, 7) < ?
+        GROUP BY SUBSTR(date, 1, 7)`,
+      [monthKey]
+    ),
+    db.query(
+      `SELECT month, COALESCE(SUM(amount_paise), 0) AS total
+         FROM tiffin_advance_entries
+        WHERE month < ?
+        GROUP BY month`,
+      [monthKey]
+    ),
+  ]);
+
+  const costByMonth = new Map<string, number>();
+  for (const r of (costRes.values ?? []) as { month: string; total: number }[]) {
+    costByMonth.set(r.month, Number(r.total ?? 0));
+  }
+
+  const advByMonth = new Map<string, number>();
+  for (const r of (advRes.values ?? []) as { month: string; total: number }[]) {
+    advByMonth.set(r.month, Number(r.total ?? 0));
+  }
+
+  const allPriorMonths = new Set<string>([
+    ...costByMonth.keys(),
+    ...advByMonth.keys(),
+  ]);
+  if (allPriorMonths.size === 0) {
+    return { carryPaise: 0, fromMonthKey: null };
+  }
+
+  const sortedMonths = Array.from(allPriorMonths).sort();
+  const [targetY, targetM] = monthKey.split('-').map(Number);
+  const prevMonthDate = new Date(targetY, (targetM || 1) - 2, 1);
+  const prevMonthKey = formatMonthKey(prevMonthDate);
+
+  let carry = 0;
+  let lastSourceMonth: string | null = null;
+  for (const m of sortedMonths) {
+    const adv = advByMonth.get(m) ?? 0;
+    const cost = costByMonth.get(m) ?? 0;
+    carry = Math.max(0, carry + adv - cost);
+    if (adv > 0 || cost > 0) {
+      lastSourceMonth = m;
+    }
+  }
+
+  return {
+    carryPaise: carry,
+    fromMonthKey: carry > 0 ? prevMonthKey || lastSourceMonth : null,
+  };
 }
 
 // Save or update the monthly advance paid to the mess provider
@@ -1321,11 +1454,11 @@ export function summarizeTiffinLogs(logs: TiffinLogRow[]): TiffinMonthSummary {
 // Export all application data, including soft-deleted expenses
 export async function exportAllData(): Promise<BackupPayload> {
   const db = await getDb();
-  const [catRes, expRes, incRes, budRes, shopRes, tiffinRes, tiffinAdvRes, notesRes, tplRes] =
+  const [catRes, expRes, incRes, budRes, shopRes, tiffinRes, tiffinAdvRes, tiffinAdvEntriesRes, notesRes, tplRes] =
     await Promise.all([
       db.query('SELECT id, name, color, parent_id FROM categories ORDER BY id'),
       db.query(
-        "SELECT id, amount, note, COALESCE(details, '') AS details, category_id, spent_at, deleted_at FROM expenses ORDER BY id"
+        "SELECT id, amount, note, COALESCE(details, '') AS details, COALESCE(payment_mode, 'UPI') AS payment_mode, category_id, spent_at, deleted_at FROM expenses ORDER BY id"
       ),
       db.query('SELECT id, amount, month, source FROM income ORDER BY id'),
       db.query('SELECT id, month, category_id, amount FROM budgets ORDER BY id'),
@@ -1337,6 +1470,9 @@ export async function exportAllData(): Promise<BackupPayload> {
       ),
       db.query(
         'SELECT month, amount_paise, updated_at FROM tiffin_advances ORDER BY month'
+      ),
+      db.query(
+        "SELECT id, month, paid_on, amount_paise, COALESCE(note, '') AS note, created_at FROM tiffin_advance_entries ORDER BY id"
       ),
       db.query(
         'SELECT id, title, content, created_at, updated_at FROM notes ORDER BY id'
@@ -1357,6 +1493,7 @@ export async function exportAllData(): Promise<BackupPayload> {
     shopping_items: (shopRes.values ?? []) as ShoppingItem[],
     tiffin_logs: (tiffinRes.values ?? []) as TiffinLogRow[],
     tiffin_advances: (tiffinAdvRes.values ?? []) as TiffinAdvanceRow[],
+    tiffin_advance_entries: (tiffinAdvEntriesRes.values ?? []) as TiffinAdvanceEntry[],
     notes: (notesRes.values ?? []) as NoteEntry[],
     expense_templates: (tplRes.values ?? []) as RawExpenseTemplateRow[],
   };
@@ -1378,6 +1515,7 @@ export async function importBackupData(
   const backupShopping = backup.shopping_items ?? [];
   const backupTiffin = backup.tiffin_logs ?? [];
   const backupTiffinAdvances = backup.tiffin_advances ?? [];
+  const backupTiffinAdvanceEntries = backup.tiffin_advance_entries ?? [];
   const backupNotes = backup.notes ?? [];
   const backupTemplates = backup.expense_templates ?? [];
 
@@ -1387,6 +1525,7 @@ export async function importBackupData(
     if (mode === 'replace') {
       await db.run('DELETE FROM expense_templates', [], false);
       await db.run('DELETE FROM notes', [], false);
+      await db.run('DELETE FROM tiffin_advance_entries', [], false);
       await db.run('DELETE FROM tiffin_advances', [], false);
       await db.run('DELETE FROM tiffin_logs', [], false);
       await db.run('DELETE FROM shopping_items', [], false);
@@ -1411,8 +1550,16 @@ export async function importBackupData(
 
       for (const e of backup.expenses) {
         await db.run(
-          'INSERT INTO expenses (amount, note, details, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)',
-          [e.amount, e.note, e.details ?? '', e.category_id, e.spent_at, e.deleted_at ?? null],
+          'INSERT INTO expenses (amount, note, details, payment_mode, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [
+            e.amount,
+            e.note,
+            e.details ?? '',
+            e.payment_mode ?? 'UPI',
+            e.category_id,
+            e.spent_at,
+            e.deleted_at ?? null,
+          ],
           false
         );
         expensesImported += 1;
@@ -1473,6 +1620,37 @@ export async function importBackupData(
           [adv.month, adv.amount_paise, adv.updated_at],
           false
         );
+      }
+
+      if (backupTiffinAdvanceEntries.length > 0) {
+        for (const entry of backupTiffinAdvanceEntries) {
+          await db.run(
+            `INSERT INTO tiffin_advance_entries (month, paid_on, amount_paise, note, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+            [
+              entry.month,
+              entry.paid_on,
+              entry.amount_paise,
+              entry.note ?? '',
+              entry.created_at,
+            ],
+            false
+          );
+        }
+      } else {
+        for (const adv of backupTiffinAdvances) {
+          if (adv.amount_paise <= 0) continue;
+          const paidOn =
+            adv.updated_at.startsWith(adv.month)
+              ? adv.updated_at.slice(0, 10)
+              : `${adv.month}-01`;
+          await db.run(
+            `INSERT INTO tiffin_advance_entries (month, paid_on, amount_paise, note, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+            [adv.month, paidOn, adv.amount_paise, 'Advance', adv.updated_at],
+            false
+          );
+        }
       }
 
       for (const note of backupNotes) {
@@ -1565,8 +1743,16 @@ export async function importBackupData(
           continue;
         }
         await db.run(
-          'INSERT INTO expenses (amount, note, details, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)',
-          [e.amount, e.note, e.details ?? '', localCategoryId, e.spent_at, e.deleted_at ?? null],
+          'INSERT INTO expenses (amount, note, details, payment_mode, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [
+            e.amount,
+            e.note,
+            e.details ?? '',
+            e.payment_mode ?? 'UPI',
+            localCategoryId,
+            e.spent_at,
+            e.deleted_at ?? null,
+          ],
           false
         );
         existingExpKeys.add(sig);
@@ -1702,6 +1888,45 @@ export async function importBackupData(
           false
         );
         existingAdvMonths.add(adv.month);
+      }
+
+      // Merge dated tiffin advance entries matched by month, paid_on, amount_paise, and created_at
+      const existingAdvEntryRes = await db.query(
+        'SELECT month, paid_on, amount_paise, created_at FROM tiffin_advance_entries'
+      );
+      const existingAdvEntryKeys = new Set<string>();
+      for (const row of (existingAdvEntryRes.values ?? []) as {
+        month: string;
+        paid_on: string;
+        amount_paise: number;
+        created_at: string;
+      }[]) {
+        existingAdvEntryKeys.add(
+          JSON.stringify([row.month, row.paid_on, row.amount_paise, row.created_at])
+        );
+      }
+
+      for (const entry of backupTiffinAdvanceEntries) {
+        const sig = JSON.stringify([
+          entry.month,
+          entry.paid_on,
+          entry.amount_paise,
+          entry.created_at,
+        ]);
+        if (existingAdvEntryKeys.has(sig)) continue;
+        await db.run(
+          `INSERT INTO tiffin_advance_entries (month, paid_on, amount_paise, note, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            entry.month,
+            entry.paid_on,
+            entry.amount_paise,
+            entry.note ?? '',
+            entry.created_at,
+          ],
+          false
+        );
+        existingAdvEntryKeys.add(sig);
       }
 
       // Merge notes by their title, content, and original creation timestamp

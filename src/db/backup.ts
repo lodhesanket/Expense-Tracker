@@ -8,12 +8,14 @@ import {
   type Category,
   type IncomeRow,
   type NoteEntry,
+  type PaymentMode,
   type RawExpenseRow,
   type RawExpenseTemplateRow,
   type ShoppingCategory,
   type ShoppingItem,
   type ShoppingPriority,
   type ShoppingStatus,
+  type TiffinAdvanceEntry,
   type TiffinAdvanceRow,
   type TiffinLogRow,
   type TiffinSlot,
@@ -126,11 +128,17 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
       throw new Error(`Invalid details value in expense at index ${i}.`);
     }
 
+    const paymentMode: PaymentMode =
+      item.payment_mode === 'Cash' || item.payment_mode === 'Card'
+        ? item.payment_mode
+        : 'UPI';
+
     expenses.push({
       id: typeof item.id === 'number' && Number.isInteger(item.id) ? item.id : i + 1,
       amount: item.amount,
       note: item.note,
       details,
+      payment_mode: paymentMode,
       category_id: item.category_id,
       spent_at: item.spent_at,
       deleted_at: deletedAt,
@@ -359,9 +367,44 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
     shopping_items: shoppingItems,
     tiffin_logs: tiffinLogs,
     tiffin_advances: tiffinAdvances,
+    tiffin_advance_entries: parseTiffinAdvanceEntries(parsed.tiffin_advance_entries),
     notes,
     expense_templates: parseExpenseTemplates(parsed.expense_templates, categoryIds),
   };
+}
+
+// Validate optional dated tiffin advance entries in backup
+function parseTiffinAdvanceEntries(raw: unknown): TiffinAdvanceEntry[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    throw new Error('Backup file has invalid tiffin_advance_entries field.');
+  }
+  const entries: TiffinAdvanceEntry[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (
+      !isRecord(item) ||
+      typeof item.month !== 'string' ||
+      !/^\d{4}-\d{2}$/.test(item.month) ||
+      typeof item.paid_on !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(item.paid_on) ||
+      typeof item.amount_paise !== 'number' ||
+      !Number.isInteger(item.amount_paise) ||
+      item.amount_paise <= 0 ||
+      typeof item.created_at !== 'string'
+    ) {
+      throw new Error(`Invalid tiffin advance entry at index ${i}.`);
+    }
+    entries.push({
+      id: typeof item.id === 'number' && Number.isInteger(item.id) ? item.id : i + 1,
+      month: item.month,
+      paid_on: item.paid_on,
+      amount_paise: item.amount_paise,
+      note: typeof item.note === 'string' ? item.note : '',
+      created_at: item.created_at,
+    });
+  }
+  return entries;
 }
 
 // Validate optional quick-add expense templates in backup

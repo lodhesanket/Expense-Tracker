@@ -21,13 +21,14 @@ const SCHEMA = `
   );
 
   CREATE TABLE IF NOT EXISTS expenses (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    amount      INTEGER NOT NULL,
-    note        TEXT NOT NULL,
-    category_id INTEGER NOT NULL REFERENCES categories(id),
-    spent_at    TEXT NOT NULL,
-    deleted_at  TEXT,
-    details     TEXT NOT NULL DEFAULT ''
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    amount       INTEGER NOT NULL,
+    note         TEXT NOT NULL,
+    category_id  INTEGER NOT NULL REFERENCES categories(id),
+    spent_at     TEXT NOT NULL,
+    deleted_at   TEXT,
+    details      TEXT NOT NULL DEFAULT '',
+    payment_mode TEXT NOT NULL DEFAULT 'UPI'
   );
 
   CREATE TABLE IF NOT EXISTS income (
@@ -97,6 +98,15 @@ const SCHEMA = `
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS tiffin_advance_entries (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    month        TEXT NOT NULL,
+    paid_on      TEXT NOT NULL,
+    amount_paise INTEGER NOT NULL,
+    note         TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_expenses_spent_at ON expenses(spent_at);
   CREATE INDEX IF NOT EXISTS idx_income_month ON income(month);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_income_month_unique ON income(month, source);
@@ -105,6 +115,7 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_tiffin_logs_date ON tiffin_logs(date);
   CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at);
   CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at ON activity_logs(created_at);
+  CREATE INDEX IF NOT EXISTS idx_tiffin_advance_entries_month ON tiffin_advance_entries(month);
 `;
 
 // Starter categories that match the app's five core spending groups
@@ -140,6 +151,58 @@ async function ensureCategoriesParentColumn(conn: SQLiteDBConnection): Promise<v
   }
 }
 
+// Safely add optional payment_mode column to expenses (defaults to 'UPI')
+async function ensureExpensesPaymentModeColumn(conn: SQLiteDBConnection): Promise<void> {
+  const info = await conn.query('PRAGMA table_info(expenses)');
+  const columns = (info.values ?? []) as { name?: string }[];
+  const hasMode = columns.some((col) => col.name === 'payment_mode');
+  if (!hasMode) {
+    await conn.execute(
+      "ALTER TABLE expenses ADD COLUMN payment_mode TEXT NOT NULL DEFAULT 'UPI'"
+    );
+  }
+}
+
+// Copy any legacy single-value monthly advances into dated entries once
+async function migrateLegacyTiffinAdvances(conn: SQLiteDBConnection): Promise<void> {
+  const legacyRes = await conn.query(
+    'SELECT month, amount_paise, updated_at FROM tiffin_advances WHERE amount_paise > 0'
+  );
+  const legacyRows = (legacyRes.values ?? []) as {
+    month: string;
+    amount_paise: number;
+    updated_at: string;
+  }[];
+  if (legacyRows.length === 0) return;
+
+  for (const row of legacyRows) {
+    const existingRes = await conn.query(
+      'SELECT COUNT(*) AS cnt FROM tiffin_advance_entries WHERE month = ?',
+      [row.month]
+    );
+    const count = Number(
+      (existingRes.values?.[0] as { cnt?: number } | undefined)?.cnt ?? 0
+    );
+    if (count > 0) continue;
+
+    const updatedDay =
+      typeof row.updated_at === 'string' && row.updated_at.startsWith(row.month)
+        ? row.updated_at.slice(0, 10)
+        : `${row.month}-01`;
+    await conn.run(
+      `INSERT INTO tiffin_advance_entries (month, paid_on, amount_paise, note, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        row.month,
+        updatedDay,
+        row.amount_paise,
+        'Advance',
+        row.updated_at || new Date().toISOString(),
+      ]
+    );
+  }
+}
+
 // The real opening work, run a single time
 async function openDb(): Promise<SQLiteDBConnection> {
   // After a restart the native side may still hold the connection,
@@ -155,9 +218,11 @@ async function openDb(): Promise<SQLiteDBConnection> {
   // Create tables and indexes if missing
   await conn.execute(SCHEMA);
 
-  // Add optional notes and category parent_id columns for existing databases
+  // Add optional notes, payment_mode, and category parent_id columns for existing databases
   await ensureExpensesDetailsColumn(conn);
+  await ensureExpensesPaymentModeColumn(conn);
   await ensureCategoriesParentColumn(conn);
+  await migrateLegacyTiffinAdvances(conn);
 
   // Add the starter categories, skipping any that already exist
   for (const [name, color] of DEFAULT_CATEGORIES) {

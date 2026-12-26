@@ -41,7 +41,7 @@ export async function exportExpensesCsvAndShare(
   fileSlug: string
 ): Promise<string> {
   const lines: string[] = [
-    ['Date', 'Time', 'Category', 'Description', 'Notes', 'Amount (INR)'].join(','),
+    ['Date', 'Time', 'Category', 'Payment Mode', 'Description', 'Notes', 'Amount (INR)'].join(','),
   ];
 
   let totalPaise = 0;
@@ -54,6 +54,7 @@ export async function exportExpensesCsvAndShare(
         csvCell(format(d, 'yyyy-MM-dd')),
         csvCell(format(d, 'HH:mm')),
         csvCell(tx.category_name),
+        csvCell(tx.payment_mode ?? 'UPI'),
         csvCell(tx.note),
         csvCell(tx.details || ''),
         (tx.amount / 100).toFixed(2),
@@ -65,6 +66,7 @@ export async function exportExpensesCsvAndShare(
     [
       csvCell('TOTAL'),
       csvCell(periodLabel),
+      csvCell(''),
       csvCell(''),
       csvCell(`${expenses.length} transactions`),
       csvCell(''),

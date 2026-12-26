@@ -8,26 +8,31 @@ import {
   MoonIcon,
   PlusCircleIcon,
   SunIcon,
+  TrashIcon,
   UtensilsIcon,
   XIcon,
 } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
 import {
+  type TiffinAdvanceEntry,
   type TiffinLogRow,
   type TiffinRates,
   type TiffinType,
   addExtraTiffin,
+  addTiffinAdvanceEntry,
+  deleteTiffinAdvanceEntry,
   deleteTiffinLog,
-  getTiffinAdvanceForMonth,
+  getTiffinAdvanceEntriesForMonth,
   getTiffinLeaveDates,
   getTiffinLogsForMonth,
+  getTiffinOpeningCarryForward,
   getTiffinRates,
   saveTiffinRates,
   setTiffinSlot,
   summarizeTiffinLogs,
-  upsertTiffinAdvance,
 } from '../db/queries';
 import {
+  type TiffinPdfAdvanceRow,
   type TiffinPdfDayRow,
   exportTiffinPdfAndShare,
 } from '../db/tiffinPdf';
@@ -36,6 +41,7 @@ import {
   formatMonthKey,
   formatRupees,
   isCurrentMonth,
+  parseMonthKey,
   shiftMonth,
 } from '../db/ranges';
 
@@ -97,7 +103,11 @@ export default function TiffinTracker({
   const requestKey = `${monthKey}:${dataVersion}`;
 
   const [logs, setLogs] = useState<TiffinLogRow[]>([]);
-  const [advancePaise, setAdvancePaise] = useState(0);
+  const [advanceEntries, setAdvanceEntries] = useState<TiffinAdvanceEntry[]>([]);
+  const [carryForward, setCarryForward] = useState<{
+    carryPaise: number;
+    fromMonthKey: string | null;
+  }>({ carryPaise: 0, fromMonthKey: null });
   const [loadedKey, setLoadedKey] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     defaultDateForMonth(monthAnchor)
@@ -114,9 +124,13 @@ export default function TiffinTracker({
   const [fullDraft, setFullDraft] = useState('');
   const [ratesError, setRatesError] = useState('');
 
-  // Monthly advance editor modal state
+  // Monthly dated advance modal state
   const [showAdvanceSheet, setShowAdvanceSheet] = useState(false);
   const [advanceDraft, setAdvanceDraft] = useState('');
+  const [advanceDateDraft, setAdvanceDateDraft] = useState(() =>
+    defaultDateForMonth(monthAnchor)
+  );
+  const [advanceNoteDraft, setAdvanceNoteDraft] = useState('');
   const [advanceError, setAdvanceError] = useState('');
   const [savingAdvance, setSavingAdvance] = useState(false);
 
@@ -125,17 +139,19 @@ export default function TiffinTracker({
     ? selectedDate
     : defaultDateForMonth(monthAnchor);
 
-  // Load all tiffin logs and saved monthly advance for the selected month
+  // Load all tiffin logs, dated advance payments, and previous month carry-forward
   useEffect(() => {
     let cancelled = false;
     Promise.all([
       getTiffinLogsForMonth(monthKey),
-      getTiffinAdvanceForMonth(monthKey),
+      getTiffinAdvanceEntriesForMonth(monthKey),
+      getTiffinOpeningCarryForward(monthKey),
     ])
-      .then(([rows, adv]) => {
+      .then(([rows, advList, carry]) => {
         if (cancelled) return;
         setLogs(rows);
-        setAdvancePaise(adv);
+        setAdvanceEntries(advList);
+        setCarryForward(carry);
         setError('');
         setLoadedKey(requestKey);
       })
@@ -152,6 +168,10 @@ export default function TiffinTracker({
 
   const loading = loadedKey !== requestKey;
 
+  const advancePaise = useMemo(
+    () => advanceEntries.reduce((sum, entry) => sum + entry.amount_paise, 0),
+    [advanceEntries]
+  );
   const summary = useMemo(() => summarizeTiffinLogs(logs), [logs]);
   const leaveDateKeys = useMemo(
     () => getTiffinLeaveDates(monthAnchor, logs),
@@ -323,30 +343,54 @@ export default function TiffinTracker({
   }
 
   function openAdvanceEditor() {
-    setAdvanceDraft(advancePaise > 0 ? String(advancePaise / 100) : '');
+    setAdvanceDraft('');
+    setAdvanceDateDraft(defaultDateForMonth(monthAnchor));
+    setAdvanceNoteDraft('');
     setAdvanceError('');
     setShowAdvanceSheet(true);
   }
 
   async function handleSaveAdvance() {
     if (savingAdvance) return;
-    const raw = advanceDraft.trim();
-    const rupees = raw === '' ? 0 : parseFloat(raw);
-    if (!Number.isFinite(rupees) || rupees < 0 || rupees > MAX_ADVANCE_RUPEES) {
-      setAdvanceError('Enter a valid advance amount of zero or more.');
+    const rupees = parseFloat(advanceDraft);
+    if (!Number.isFinite(rupees) || rupees <= 0 || rupees > MAX_ADVANCE_RUPEES) {
+      setAdvanceError('Enter an advance amount greater than zero.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(advanceDateDraft)) {
+      setAdvanceError('Select a valid payment date.');
       return;
     }
 
     setSavingAdvance(true);
     setAdvanceError('');
     try {
-      await upsertTiffinAdvance(monthKey, Math.round(rupees * 100));
+      await addTiffinAdvanceEntry(
+        monthKey,
+        advanceDateDraft,
+        Math.round(rupees * 100),
+        advanceNoteDraft
+      );
       setShowAdvanceSheet(false);
       onDataChanged();
     } catch (e) {
       setAdvanceError('Could not save advance: ' + String(e));
     } finally {
       setSavingAdvance(false);
+    }
+  }
+
+  async function handleDeleteAdvance(id: number) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await deleteTiffinAdvanceEntry(id);
+      onDataChanged();
+    } catch (e) {
+      setError('Could not remove advance: ' + String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -378,10 +422,23 @@ export default function TiffinTracker({
           totalPaise: d.totalPaise,
         }));
 
+      const pdfAdvances: TiffinPdfAdvanceRow[] = advanceEntries.map((adv) => ({
+        paidOnLabel: format(parseDateKey(adv.paid_on), 'd MMM yyyy'),
+        amountPaise: adv.amount_paise,
+        note: adv.note,
+      }));
+
+      const carryFromLabel = carryForward.fromMonthKey
+        ? format(parseMonthKey(carryForward.fromMonthKey), 'MMM yyyy')
+        : null;
+
       const fileName = await exportTiffinPdfAndShare({
         monthKey,
         monthLabel,
         advancePaise,
+        carryForwardPaise: carryForward.carryPaise,
+        carryForwardFromLabel: carryFromLabel,
+        advanceEntries: pdfAdvances,
         summary,
         leaveDatesFormatted,
         dayRows: chronologicalDays,
@@ -399,7 +456,11 @@ export default function TiffinTracker({
     }
   }
 
-  const settlementPaise = summary.totalPaise - advancePaise;
+  const carryForwardLabel = carryForward.fromMonthKey
+    ? format(parseMonthKey(carryForward.fromMonthKey), 'MMM yyyy')
+    : null;
+  const totalCreditPaise = advancePaise + carryForward.carryPaise;
+  const settlementPaise = summary.totalPaise - totalCreditPaise;
 
   return (
     <motion.div
@@ -498,6 +559,17 @@ export default function TiffinTracker({
         </div>
 
         <div className="tiffin-settlement-box">
+          {carryForward.carryPaise > 0 && (
+            <div className="tiffin-settlement-row">
+              <span className="budget-stat-label">
+                Carried from {carryForwardLabel ?? 'last month'}
+              </span>
+              <strong className="budget-stat-value">
+                +{formatRupees(carryForward.carryPaise)}
+              </strong>
+            </div>
+          )}
+
           <div className="tiffin-settlement-row">
             <div>
               <span className="budget-stat-label">Advance Paid</span>
@@ -510,7 +582,7 @@ export default function TiffinTracker({
               className="budget-edit-btn"
               onClick={openAdvanceEditor}
             >
-              {advancePaise > 0 ? 'Edit Advance' : 'Set Advance'}
+              + Add Advance
             </button>
           </div>
 
@@ -853,21 +925,62 @@ export default function TiffinTracker({
             </div>
           )}
         </section>
+
+        {/* Dated Advance Payments Card */}
+        {advanceEntries.length > 0 && (
+          <section className="card" aria-label="Dated advance payments">
+            <div className="card-head">
+              <h2 className="card-title">
+                Advance Payments ({advanceEntries.length})
+              </h2>
+              <button type="button" className="link-btn" onClick={openAdvanceEditor}>
+                + Add
+              </button>
+            </div>
+
+            <div className="tx-list">
+              {advanceEntries.map((adv) => (
+                <div className="tx-row" key={adv.id}>
+                  <div className="tx-text">
+                    <span className="tx-note">
+                      {format(parseDateKey(adv.paid_on), 'd MMM yyyy')}
+                    </span>
+                    <span className="tx-meta">{adv.note || 'Advance paid'}</span>
+                  </div>
+                  <div className="shopping-actions">
+                    <strong className="tx-amount" style={{ marginRight: 6 }}>
+                      {formatRupees(adv.amount_paise)}
+                    </strong>
+                    <button
+                      type="button"
+                      className="icon-btn-sm danger-icon"
+                      aria-label="Remove advance payment"
+                      disabled={busy}
+                      onClick={() => handleDeleteAdvance(adv.id)}
+                    >
+                      <TrashIcon size={15} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
 
-      {/* Monthly Advance Editor Sheet */}
+      {/* Add Dated Advance Sheet */}
       {showAdvanceSheet && (
         <div
           className="sheet-backdrop"
           onClick={() => !savingAdvance && setShowAdvanceSheet(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Edit monthly advance"
+          aria-label="Add advance payment"
         >
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-top">
               <div>
-                <h2>Monthly Advance</h2>
+                <h2>Add Advance Payment</h2>
                 <p className="muted">{monthLabel}</p>
               </div>
               <button
@@ -882,18 +995,37 @@ export default function TiffinTracker({
             </div>
 
             <label className="field">
-              Advance Paid to Mess (rupees)
+              Amount (rupees)
               <div className="amount-input-wrap">
                 <span className="amount-prefix">&#8377;</span>
                 <input
                   type="number"
                   inputMode="decimal"
                   className="amount-input"
-                  placeholder="2000"
+                  placeholder="1000"
                   value={advanceDraft}
                   onChange={(e) => setAdvanceDraft(e.target.value)}
                 />
               </div>
+            </label>
+
+            <label className="field">
+              Date Paid
+              <input
+                type="date"
+                value={advanceDateDraft}
+                onChange={(e) => setAdvanceDateDraft(e.target.value)}
+              />
+            </label>
+
+            <label className="field">
+              Note (optional)
+              <input
+                type="text"
+                placeholder="Cash, UPI, Mid-month..."
+                value={advanceNoteDraft}
+                onChange={(e) => setAdvanceNoteDraft(e.target.value)}
+              />
             </label>
 
             {advanceError && <p className="error">{advanceError}</p>}

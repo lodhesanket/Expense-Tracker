@@ -12,6 +12,8 @@ export type AppThemeId =
   | 'plum'
   | 'slate';
 
+export type AppAppearance = 'light' | 'dark';
+
 export interface AppThemeOption {
   id: AppThemeId;
   label: string;
@@ -94,7 +96,20 @@ export const APP_THEMES: AppThemeOption[] = [
 ];
 
 const THEME_STORAGE_KEY = 'expense_tracker_theme_v1';
+const APPEARANCE_STORAGE_KEY = 'expense_tracker_appearance_v1';
 const VALID_THEMES = new Set<AppThemeId>(APP_THEMES.map((t) => t.id));
+
+// Convert a 6-digit hex color to an rgba string for dark-mode accent surfaces
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(113, 56, 197, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 export function getSavedTheme(): AppThemeId {
   try {
@@ -108,17 +123,36 @@ export function getSavedTheme(): AppThemeId {
   return 'purple';
 }
 
-export function applyTheme(themeId: AppThemeId): void {
+export function getSavedAppearance(): AppAppearance {
+  try {
+    const saved = globalThis.localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'light';
+}
+
+export function applyTheme(
+  themeId: AppThemeId,
+  appearance: AppAppearance = getSavedAppearance()
+): void {
   const chosen = APP_THEMES.find((t) => t.id === themeId) ?? APP_THEMES[0];
   const root = document.documentElement;
   root.dataset.theme = chosen.id;
+  root.dataset.appearance = appearance;
   root.style.setProperty('--purple', chosen.primary);
   root.style.setProperty('--purple-dark', chosen.dark);
-  root.style.setProperty('--purple-light', chosen.light);
+  root.style.setProperty(
+    '--purple-light',
+    appearance === 'dark' ? hexToRgba(chosen.primary, 0.22) : chosen.light
+  );
 }
 
 export function setAppTheme(themeId: AppThemeId): void {
-  applyTheme(themeId);
+  applyTheme(themeId, getSavedAppearance());
   try {
     globalThis.localStorage.setItem(THEME_STORAGE_KEY, themeId);
   } catch {
@@ -126,6 +160,15 @@ export function setAppTheme(themeId: AppThemeId): void {
   }
 }
 
+export function setAppAppearance(appearance: AppAppearance): void {
+  try {
+    globalThis.localStorage.setItem(APPEARANCE_STORAGE_KEY, appearance);
+  } catch {
+    // Ignore storage write errors
+  }
+  applyTheme(getSavedTheme(), appearance);
+}
+
 export function initTheme(): void {
-  applyTheme(getSavedTheme());
+  applyTheme(getSavedTheme(), getSavedAppearance());
 }

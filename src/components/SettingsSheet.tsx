@@ -28,8 +28,11 @@ import {
 import { getCategoryAccent } from '../db/ranges';
 import {
   APP_THEMES,
+  type AppAppearance,
   type AppThemeId,
+  getSavedAppearance,
   getSavedTheme,
+  setAppAppearance,
   setAppTheme,
 } from '../theme/themeService';
 import { CheckIcon, EditIcon, TrashIcon, XIcon } from './Icons';
@@ -108,9 +111,12 @@ export default function SettingsSheet({
   const [showLogs, setShowLogs] = useState(false);
   const [logs, setLogs] = useState<ActivityLogRow[]>([]);
 
-  // Active color theme state
+  // Active color theme & appearance state
   const [showThemePicker, setShowThemePicker] = useState(false);
   const [activeTheme, setActiveTheme] = useState<AppThemeId>(() => getSavedTheme());
+  const [appearance, setAppearance] = useState<AppAppearance>(() =>
+    getSavedAppearance()
+  );
   const currentThemeOption =
     APP_THEMES.find((t) => t.id === activeTheme) ?? APP_THEMES[0];
 
@@ -749,9 +755,38 @@ export default function SettingsSheet({
           <div className="form-stack">
             <div className="card-head">
               <div>
-                <p className="confirm-title">Choose Color Theme</p>
+                <p className="confirm-title">Appearance &amp; Theme</p>
                 <p className="muted">Applies across headers, buttons, and tabs</p>
               </div>
+            </div>
+
+            <div className="segmented" role="radiogroup" aria-label="Appearance mode">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={appearance === 'light'}
+                className={appearance === 'light' ? 'seg-btn on' : 'seg-btn'}
+                onClick={() => {
+                  setAppAppearance('light');
+                  setAppearance('light');
+                  void addActivityLog('Settings', 'Switched appearance to Light');
+                }}
+              >
+                Light
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={appearance === 'dark'}
+                className={appearance === 'dark' ? 'seg-btn on' : 'seg-btn'}
+                onClick={() => {
+                  setAppAppearance('dark');
+                  setAppearance('dark');
+                  void addActivityLog('Settings', 'Switched appearance to Dark');
+                }}
+              >
+                Dark
+              </button>
             </div>
 
             <div className="theme-grid" role="radiogroup" aria-label="App color theme">

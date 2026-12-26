@@ -16,6 +16,47 @@
   --shadow: 0 4px 18px rgba(36, 33, 43, 0.05);
 }
 
+:root[data-appearance="dark"] {
+  color-scheme: dark;
+  --bg: #111015;
+  --card: #1A1821;
+  --ink: #F3F1F8;
+  --muted: #A19CAE;
+  --line: #2C2936;
+  --shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-appearance="dark"] input,
+:root[data-appearance="dark"] textarea,
+:root[data-appearance="dark"] .cat-tile,
+:root[data-appearance="dark"] .chip,
+:root[data-appearance="dark"] .search-box,
+:root[data-appearance="dark"] button.secondary,
+:root[data-appearance="dark"] .sort-select,
+:root[data-appearance="dark"] .field-select,
+:root[data-appearance="dark"] .tiffin-cal-cell,
+:root[data-appearance="dark"] .amount-input-wrap,
+:root[data-appearance="dark"] .icon-btn-sm {
+  background: #23202C;
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+:root[data-appearance="dark"] .cat-tile.active,
+:root[data-appearance="dark"] .chip.active {
+  background: var(--purple-light);
+  color: var(--ink);
+  border-color: var(--purple);
+}
+
+:root[data-appearance="dark"] .skeleton-line {
+  background: #2A2734;
+}
+
+:root[data-appearance="dark"] .donut-svg circle[stroke="#F1EAFE"] {
+  stroke: #2C2936;
+}
+
 * {
   box-sizing: border-box;
 }

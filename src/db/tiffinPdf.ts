@@ -12,10 +12,19 @@ export interface TiffinPdfDayRow {
   totalPaise: number;
 }
 
+export interface TiffinPdfAdvanceRow {
+  paidOnLabel: string;
+  amountPaise: number;
+  note: string;
+}
+
 export interface TiffinPdfInput {
   monthKey: string;
   monthLabel: string;
   advancePaise: number;
+  carryForwardPaise?: number;
+  carryForwardFromLabel?: string | null;
+  advanceEntries?: TiffinPdfAdvanceRow[];
   summary: TiffinMonthSummary;
   leaveDatesFormatted: string[];
   dayRows: TiffinPdfDayRow[];
@@ -114,12 +123,14 @@ function buildPdfDocument(input: TiffinPdfInput): string {
   drawText(MARGIN_X, y, 'Monthly Summary & Settlement', 12, true);
   y -= 18;
 
-  const balancePaise = input.summary.totalPaise - input.advancePaise;
+  const carryPaise = input.carryForwardPaise ?? 0;
+  const totalCreditPaise = input.advancePaise + carryPaise;
+  const balancePaise = input.summary.totalPaise - totalCreditPaise;
   const settlementLabel =
     balancePaise > 0
       ? 'Balance to Pay'
       : balancePaise < 0
-        ? 'Remaining Advance'
+        ? 'Remaining Advance (Carries Next Month)'
         : 'Settlement Status';
   const settlementValue =
     balancePaise > 0
@@ -146,7 +157,16 @@ function buildPdfDocument(input: TiffinPdfInput): string {
     ],
     ['Active Tiffin Days', `${input.summary.activeDays} days`, false],
     ['Total Tiffin Bill', formatPdfRs(input.summary.totalPaise), true],
-    ['Advance Paid', formatPdfRs(input.advancePaise), false],
+    ...(carryPaise > 0
+      ? [
+          [
+            `Carry-Forward from ${input.carryForwardFromLabel || 'Last Month'}`,
+            formatPdfRs(carryPaise),
+            false,
+          ] as [string, string, boolean],
+        ]
+      : []),
+    ['Advance Paid This Month', formatPdfRs(input.advancePaise), false],
     [settlementLabel, settlementValue, true],
   ];
 
@@ -155,6 +175,21 @@ function buildPdfDocument(input: TiffinPdfInput): string {
     drawText(MARGIN_X, y, label, 10, isBold);
     drawText(PAGE_WIDTH - MARGIN_X - 110, y, val, 10, isBold);
     y -= 16;
+  }
+
+  const advEntries = input.advanceEntries ?? [];
+  if (advEntries.length > 0) {
+    ensureSpace(24);
+    y -= 4;
+    drawText(MARGIN_X, y, `Advance Payments (${advEntries.length})`, 10.5, true);
+    y -= 15;
+    for (const adv of advEntries) {
+      ensureSpace(16);
+      const notePart = adv.note ? ` (${adv.note})` : '';
+      drawText(MARGIN_X + 10, y, `${adv.paidOnLabel}${notePart}`, 9.5, false);
+      drawText(PAGE_WIDTH - MARGIN_X - 110, y, formatPdfRs(adv.amountPaise), 9.5, false);
+      y -= 14;
+    }
   }
 
   y -= 6;

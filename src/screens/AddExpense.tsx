@@ -1,11 +1,11 @@
 // src/screens/AddExpense.tsx
 import { motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
-import { CategoryIcon } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
 import {
   type Category,
   type Expense,
+  type PaymentMode,
   type ShoppingCategory,
   type ShoppingItem,
   addExpense,
@@ -33,6 +33,8 @@ interface AddExpenseProps {
 }
 
 type EntryKind = 'expense' | 'income';
+
+const PAYMENT_MODES: PaymentMode[] = ['UPI', 'Cash', 'Card'];
 
 const MAX_RUPEES = 100_000_000;
 
@@ -101,6 +103,9 @@ export default function AddExpense({
         : tiffinBillPrefill
           ? tiffinBillPrefill.details
           : ''
+  );
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>(
+    () => editingExpense?.payment_mode ?? 'UPI'
   );
 
   // Income form fields
@@ -195,7 +200,8 @@ export default function AddExpense({
           finalDescription,
           categoryId,
           spentAt,
-          finalDetails
+          finalDetails,
+          paymentMode
         );
         onSaved();
       } else {
@@ -214,7 +220,8 @@ export default function AddExpense({
           finalDescription,
           categoryId,
           spentAt,
-          finalDetails
+          finalDetails,
+          paymentMode
         );
 
         if (shoppingPrefill) {
@@ -351,30 +358,50 @@ export default function AddExpense({
               </div>
             </label>
 
-            <div className="field">
-              <span className="muted" style={{ fontWeight: 500 }}>
-                Category
-              </span>
+            <label className="field">
+              Category
               {loadingCategories ? (
                 <div className="skeleton-line skeleton-md" />
               ) : (
-                <div className="cat-grid">
-                  {categories.map((c) => {
-                    const active = c.id === categoryId;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className={active ? 'cat-tile on' : 'cat-tile'}
-                        onClick={() => setCategoryId(c.id)}
-                      >
-                        <CategoryIcon name={c.name} size={20} />
-                        <span>{c.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <select
+                  className="field-select"
+                  value={categoryId === null ? '' : String(categoryId)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCategoryId(val ? Number(val) : null);
+                  }}
+                >
+                  <option value="" disabled>
+                    Select category
+                  </option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
               )}
+            </label>
+
+            <div className="field">
+              Payment Mode
+              <div className="chips" role="radiogroup" aria-label="Payment mode">
+                {PAYMENT_MODES.map((mode) => {
+                  const selected = paymentMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={selected ? 'chip on' : 'chip'}
+                      onClick={() => setPaymentMode(mode)}
+                    >
+                      {mode}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <label className="field">

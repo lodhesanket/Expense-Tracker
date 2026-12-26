@@ -611,6 +611,24 @@ export default function Reports({
                   </div>
                 </div>
 
+                <div className="metrics-grid cols-3">
+                  {(['UPI', 'Cash', 'Card'] as const).map((mode) => {
+                    const modeTotal = monthExpenses.reduce(
+                      (sum, tx) =>
+                        (tx.payment_mode ?? 'UPI') === mode ? sum + tx.amount : sum,
+                      0
+                    );
+                    return (
+                      <div className="metric-box" key={mode}>
+                        <span className="metric-label">{mode}</span>
+                        <strong className="metric-value">
+                          {formatRupees(modeTotal)}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </div>
+
                 <div className="tx-list">
                   <p className="muted" style={{ fontWeight: 600, marginBottom: 4 }}>
                     Top Expenses

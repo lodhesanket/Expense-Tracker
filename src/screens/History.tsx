@@ -14,6 +14,7 @@ import TransactionModal from '../components/TransactionModal';
 import {
   type Category,
   type Expense,
+  type PaymentMode,
   getCategories,
   getExpensesInRange,
   restoreExpense,
@@ -126,10 +127,11 @@ export default function History({
   const [loadedKey, setLoadedKey] = useState('');
   const [error, setError] = useState('');
 
-  // Search and category filter controls
+  // Search and category/payment filter controls
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategoryId, setFilterCategoryId] = useState<number | null>(null);
+  const [paymentModeFilter, setPaymentModeFilter] = useState<PaymentMode | null>(null);
 
   // Selected transaction for View / Edit / Confirmed Delete modal
   const [selectedTx, setSelectedTx] = useState<Expense | null>(null);
@@ -212,13 +214,19 @@ export default function History({
       ) {
         return false;
       }
+      if (
+        paymentModeFilter !== null &&
+        (item.payment_mode ?? 'UPI') !== paymentModeFilter
+      ) {
+        return false;
+      }
       if (q) {
-        const hay = `${item.note} ${item.details} ${item.category_name} ${item.parent_category_name ?? ''}`.toLowerCase();
+        const hay = `${item.note} ${item.details} ${item.category_name} ${item.parent_category_name ?? ''} ${item.payment_mode ?? 'UPI'}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [rawExpenses, searchQuery, filterCategoryId]);
+  }, [rawExpenses, searchQuery, filterCategoryId, paymentModeFilter]);
 
   const totalSpent = useMemo(
     () => filteredExpenses.reduce((sum, tx) => sum + tx.amount, 0),
@@ -297,10 +305,11 @@ export default function History({
 
   function renderTransactionRow(tx: Expense) {
     const accent = getCategoryAccent(tx.category_name, tx.category_color);
+    const mode = tx.payment_mode ?? 'UPI';
     const metaText =
       viewMode === 'daily'
-        ? `${tx.category_name} - ${formatTime(tx.spent_at)}`
-        : `${tx.category_name} - ${format(new Date(tx.spent_at), 'd MMM, h:mm a')}`;
+        ? `${tx.category_name} - ${mode} - ${formatTime(tx.spent_at)}`
+        : `${tx.category_name} - ${mode} - ${format(new Date(tx.spent_at), 'd MMM, h:mm a')}`;
 
     return (
       <button
@@ -473,6 +482,29 @@ export default function History({
             }
           >
             {c.name}
+          </button>
+        ))}
+      </div>
+
+      {/* Payment Mode Filter Chips */}
+      <div className="chips" style={{ marginBottom: 14 }} role="group" aria-label="Filter by payment mode">
+        <button
+          type="button"
+          className={paymentModeFilter === null ? 'chip on' : 'chip'}
+          onClick={() => setPaymentModeFilter(null)}
+        >
+          All Modes
+        </button>
+        {(['UPI', 'Cash', 'Card'] as PaymentMode[]).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            className={paymentModeFilter === mode ? 'chip on' : 'chip'}
+            onClick={() =>
+              setPaymentModeFilter((prev) => (prev === mode ? null : mode))
+            }
+          >
+            {mode}
           </button>
         ))}
       </div>

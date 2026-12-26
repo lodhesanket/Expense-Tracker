@@ -1,4 +1,13 @@
 .\deploy.ps1
 
 If PowerShell blocks the script, run this once and try again:
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned 
+
+
+
+
+
+
+
+
+Remaining saving should be carry forward to next month

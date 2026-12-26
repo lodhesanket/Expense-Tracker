@@ -62,7 +62,7 @@ export default function TransactionModal({
             <div>
               <h2>{expense.note}</h2>
               <p className="muted">
-                {expense.category_name} - {dateStr} at {timeStr}
+                {expense.category_name} - {expense.payment_mode ?? 'UPI'} - {dateStr} at {timeStr}
               </p>
             </div>
           </div>
