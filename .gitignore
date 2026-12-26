@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Android release signing files and private keys
+android/keystore.properties
+android/*.jks
+android/*.keystore
+android/*.p12

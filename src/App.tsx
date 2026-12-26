@@ -6,6 +6,7 @@ import {
   getActiveSession,
   logoutSession,
 } from './auth/authService';
+import { getUserProfile, type UserProfile } from './db/queries';
 import {
   HistoryIcon,
   HomeIcon,
@@ -55,6 +56,17 @@ function parseHashRoute(): ProtectedRoute | 'login' {
 export default function App() {
   // Authentication session hydrated from sessionStorage / localStorage
   const [session, setSession] = useState<AuthSession | null>(() => getActiveSession());
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+
+  useEffect(() => {
+    if (!session) {
+      setProfile(null);
+      return;
+    }
+    void getUserProfile()
+      .then(setProfile)
+      .catch(() => setProfile(null));
+  }, [session]);
 
   // Protected route state synchronized with URL hash
   const [route, setRoute] = useState<ProtectedRoute>(() => {
@@ -338,7 +350,8 @@ export default function App() {
       <SideDrawer
         open={sidebarOpen}
         activeRoute={route}
-        username={session.username}
+        username={profile?.username || session.username}
+        photo={profile?.photo || ''}
         onClose={() => setSidebarOpen(false)}
         onNavigate={(target) => {
           setSidebarOpen(false);
@@ -356,9 +369,13 @@ export default function App() {
 
       <SettingsSheet
         open={settingsOpen}
-        username={session.username}
+        username={profile?.username || session.username}
         onClose={() => setSettingsOpen(false)}
         onDataChanged={bumpDataVersion}
+        onProfileChanged={(nextProfile) => {
+          setProfile(nextProfile);
+          setSession(getActiveSession());
+        }}
       />
 
       {/* Fixed 4-item Bottom Navigation */}

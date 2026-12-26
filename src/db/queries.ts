@@ -3,6 +3,41 @@ import { format } from 'date-fns';
 import { getDb } from './database';
 import { formatMonthKey, getMonthRange, getYearRange } from './ranges';
 
+export interface UserProfile {
+  username: string;
+  photo: string;
+  updated_at: string;
+}
+
+export async function getUserProfile(): Promise<UserProfile | null> {
+  const db = await getDb();
+  const result = await db.query(
+    'SELECT username, photo, updated_at FROM user_profile WHERE id = 1'
+  );
+  const row = result.values?.[0] as
+    | { username: string; photo: string; updated_at: string }
+    | undefined;
+  return row ?? null;
+}
+
+export async function saveUserProfile(
+  username: string,
+  photo: string
+): Promise<UserProfile> {
+  const db = await getDb();
+  const updatedAt = new Date().toISOString();
+  await db.run(
+    `INSERT INTO user_profile (id, username, photo, updated_at)
+     VALUES (1, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       username = excluded.username,
+       photo = excluded.photo,
+       updated_at = excluded.updated_at`,
+    [username, photo, updatedAt]
+  );
+  return { username, photo, updated_at: updatedAt };
+}
+
 // Shape of a category row (1-level hierarchy: parent_id null = main category)
 export interface Category {
   id: number;

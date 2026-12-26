@@ -271,6 +271,59 @@ h3 {
   background: var(--line);
 }
 
+.side-drawer-profile {
+  width: 100%;
+  min-height: 68px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-drawer-profile-photo {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.side-drawer-profile-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--purple-light);
+  color: var(--purple-dark);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.side-drawer-profile-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.side-drawer-profile-copy strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-drawer-profile-copy span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .side-drawer-footer {
   margin-top: auto;
   padding-top: 14px;
@@ -297,6 +350,7 @@ h3 {
   color: var(--purple-dark);
   font-size: 14px;
   font-weight: 700;
+  object-fit: cover;
 }
 
 .side-drawer-username {
@@ -1735,6 +1789,30 @@ button.danger {
 .confirm-title {
   margin: 0;
   font-size: 15px;
+  font-weight: 700;
+}
+
+.profile-editor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.profile-photo-preview {
+  width: 72px;
+  height: 72px;
+  flex: 0 0 72px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.profile-photo-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--purple-light);
+  color: var(--purple-dark);
+  font-size: 24px;
   font-weight: 700;
 }
 

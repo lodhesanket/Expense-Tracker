@@ -229,6 +229,29 @@ export async function updatePassword(
   await setCustomPassword(targetUser, newPassword, rememberMe);
 }
 
+// Update the login identity and active session after a profile username change.
+export function updateProfileUsername(username: string): AuthSession | null {
+  const cleanUser = username.trim();
+  if (!cleanUser) throw new Error('Username cannot be empty');
+
+  const stored = getStoredCredential();
+  if (stored) {
+    globalThis.localStorage.setItem(
+      CREDENTIAL_KEY,
+      JSON.stringify({ ...stored, username: cleanUser, updatedAt: new Date().toISOString() })
+    );
+  }
+
+  const session = getActiveSession();
+  if (!session) return null;
+
+  const updated = { ...session, username: cleanUser };
+  const raw = globalThis.localStorage.getItem(SESSION_KEY);
+  const targetStore = raw ? globalThis.localStorage : globalThis.sessionStorage;
+  targetStore.setItem(SESSION_KEY, JSON.stringify(updated));
+  return updated;
+}
+
 // Clear the authentication session while preserving all SQLite financial and shopping data
 export function logoutSession(): void {
   globalThis.sessionStorage.removeItem(SESSION_KEY);

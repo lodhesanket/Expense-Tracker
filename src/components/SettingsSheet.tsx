@@ -1,6 +1,6 @@
 // src/components/SettingsSheet.tsx
-import { type ChangeEvent, type FormEvent, useRef, useState } from 'react';
-import { updatePassword } from '../auth/authService';
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
+import { updatePassword, updateProfileUsername } from '../auth/authService';
 import {
   hasBudgetPin,
   setBudgetPin,
@@ -23,7 +23,10 @@ import {
   getActivityLogs,
   getCategories,
   importBackupData,
+  getUserProfile,
+  saveUserProfile,
   updateCategory,
+  type UserProfile,
 } from '../db/queries';
 import { getCategoryAccent } from '../db/ranges';
 import {
@@ -57,6 +60,7 @@ interface SettingsSheetProps {
   username?: string;
   onClose: () => void;
   onDataChanged: () => void;
+  onProfileChanged: (profile: UserProfile) => void;
 }
 
 interface PendingImport {
@@ -74,20 +78,69 @@ function formatBackupDate(iso: string): string {
   });
 }
 
+function resizeProfilePhoto(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected photo.'));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error('The selected file is not a valid image.'));
+      image.onload = () => {
+        const maxSize = 256;
+        const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          reject(new Error('Photo processing is not supported.'));
+          return;
+        }
+        context.drawImage(image, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 // Settings sheet for backup, import, categories, password, and Budget PIN management
 export default function SettingsSheet({
   open,
   username,
   onClose,
   onDataChanged,
+  onProfileChanged,
 }: SettingsSheetProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const profilePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [recipientEmail, setRecipientEmail] = useState('');
+
+  // User profile section state
+  const [showProfileForm, setShowProfileForm] = useState(false);
+  const [profileUsername, setProfileUsername] = useState(username ?? '');
+  const [profilePhoto, setProfilePhoto] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    void getUserProfile()
+      .then((profile) => {
+        setProfileUsername(profile?.username || username || '');
+        setProfilePhoto(profile?.photo || '');
+      })
+      .catch(() => {
+        setProfileUsername(username ?? '');
+        setProfilePhoto('');
+      });
+  }, [open, username]);
 
   // Change password section state
   const [showPasswordForm, setShowPasswordForm] = useState(false);
@@ -202,6 +255,48 @@ export default function SettingsSheet({
       const msg = e instanceof Error ? e.message : String(e);
       setPendingImport(null);
       setError('Import failed (no changes made): ' + msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProfilePhotoSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Choose an image file.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      setProfilePhoto(await resizeProfilePhoto(file));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not process the photo.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProfileSave() {
+    const cleanUsername = profileUsername.trim();
+    if (!cleanUsername) {
+      setError('Enter a username.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const profile = await saveUserProfile(cleanUsername, profilePhoto);
+      updateProfileUsername(cleanUsername);
+      onProfileChanged(profile);
+      setMessage('Profile updated.');
+      setShowProfileForm(false);
+      await addActivityLog('Settings', 'Updated user profile');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update profile.');
     } finally {
       setBusy(false);
     }
@@ -448,6 +543,80 @@ export default function SettingsSheet({
               </button>
             </div>
           </form>
+        ) : showProfileForm ? (
+          <div className="confirm-box">
+            <p className="confirm-title">User Profile</p>
+            <div className="profile-editor">
+              {profilePhoto ? (
+                <img
+                  className="profile-photo-preview"
+                  src={profilePhoto}
+                  alt="Profile preview"
+                />
+              ) : (
+                <span className="profile-photo-preview profile-photo-placeholder" aria-hidden="true">
+                  {profileUsername.slice(0, 1).toUpperCase() || 'U'}
+                </span>
+              )}
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => profilePhotoInputRef.current?.click()}
+                disabled={busy}
+              >
+                {profilePhoto ? 'Change Photo' : 'Choose Photo'}
+              </button>
+              <input
+                ref={profilePhotoInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={handleProfilePhotoSelected}
+              />
+            </div>
+            <label className="field">
+              Username
+              <input
+                type="text"
+                autoComplete="username"
+                value={profileUsername}
+                maxLength={40}
+                onChange={(event) => setProfileUsername(event.target.value)}
+              />
+            </label>
+            {profilePhoto && (
+              <button
+                type="button"
+                className="link-btn"
+                style={{ color: 'var(--expense)', alignSelf: 'flex-start' }}
+                onClick={() => setProfilePhoto('')}
+                disabled={busy}
+              >
+                Remove Photo
+              </button>
+            )}
+            <div className="sheet-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={handleProfileSave}
+                disabled={busy}
+              >
+                Save Profile
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setShowProfileForm(false);
+                  setError('');
+                }}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         ) : showPasswordForm ? (
           <div className="confirm-box">
             <p className="confirm-title">Change Password</p>
@@ -834,6 +1003,19 @@ export default function SettingsSheet({
           </div>
         ) : (
           <div className="sheet-actions">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setShowProfileForm(true);
+                setError('');
+                setMessage('');
+              }}
+              disabled={busy}
+            >
+              User Profile
+            </button>
+
             <button
               type="button"
               className="secondary theme-entry-btn"

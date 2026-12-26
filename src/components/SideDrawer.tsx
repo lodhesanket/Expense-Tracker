@@ -27,6 +27,7 @@ interface SideDrawerProps {
   open: boolean;
   activeRoute: AppRoute;
   username: string;
+  photo?: string;
   onClose: () => void;
   onNavigate: (route: AppRoute) => void;
   onOpenSettings: () => void;
@@ -76,6 +77,7 @@ export default function SideDrawer({
   open,
   activeRoute,
   username,
+  photo,
   onClose,
   onNavigate,
   onOpenSettings,
@@ -164,12 +166,24 @@ export default function SideDrawer({
             </nav>
 
             <div className="side-drawer-footer">
-              <div className="side-drawer-user" title={username}>
-                <span className="side-drawer-avatar" aria-hidden="true">
-                  {username.slice(0, 1).toUpperCase()}
+              <button
+                type="button"
+                className="side-drawer-profile"
+                onClick={onOpenSettings}
+                aria-label={`Open profile settings for ${username}`}
+              >
+                {photo ? (
+                  <img className="side-drawer-profile-photo" src={photo} alt="" />
+                ) : (
+                  <span className="side-drawer-profile-photo side-drawer-profile-placeholder" aria-hidden="true">
+                    {username.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="side-drawer-profile-copy">
+                  <strong>{username}</strong>
+                  <span>View profile &amp; settings</span>
                 </span>
-                <span className="side-drawer-username">{username}</span>
-              </div>
+              </button>
               <button type="button" className="side-drawer-logout" onClick={onLogout}>
                 <LogOutIcon size={18} />
                 <span>Log out</span>
